@@ -1,0 +1,155 @@
+import asyncio
+import numpy as np
+from aiocoap import resource, Message, Context
+from aiocoap.numbers.codes import CHANGED, BAD_REQUEST
+
+import cv2
+import queue
+import threading
+
+PORT = 5688
+_FLOATS_PER_BOX = 6
+_MAX_BOXES = 10_000
+
+anno_q = queue.Queue(maxsize=5)
+
+
+def _bbox_need_bytes(n_box: int) -> int:
+    return 4 + n_box * _FLOATS_PER_BOX * 4
+
+
+def _try_parse_bbox(data: bytes):
+    """Returns (parsed_ok, note). If parsed_ok, boxes were queued when n_box > 0."""
+    if len(data) < 4:
+        return False, "too_short"
+    n_box = int(np.frombuffer(data[:4], dtype="<u4", count=1)[0])
+    need = _bbox_need_bytes(n_box)
+    if n_box > _MAX_BOXES:
+        return False, f"n_box>{_MAX_BOXES}"
+    if len(data) < need:
+        return False, f"len_mismatch need={need}"
+    if n_box > 0:
+        anno = np.frombuffer(data[4:need], dtype="<f4").reshape(n_box, _FLOATS_PER_BOX)
+        if not anno_q.full():
+            anno_q.put(anno)
+        for i, (obj, cat, x0, y0, x1, y1) in enumerate(anno):
+            print(
+                f"[SERVER] [{i}] Class:{int(cat)} | Obj:{int(obj * 100)}% "
+                f"| Box: ({int(x0)}, {int(y0)}) -> ({int(x1)}, {int(y1)})"
+            )
+    return True, f"n_box={n_box}"
+
+class PingResource(resource.Resource):
+    async def render_get(self, request: Message) -> Message:
+        print("[SERVER] GET /ping received")
+        return Message(payload=b"pong!")
+
+    async def render_post(self, request: Message) -> Message:
+        print(
+            f"[SERVER] POST /ping received: len={len(request.payload)} bytes, "
+            f"head={request.payload[: min(24, len(request.payload))].hex()}"
+        )
+        return Message(code=CHANGED, payload=b"POST received")
+
+class RootResource(resource.Resource):
+    """POST / — probe/test payloads return CHANGED; valid bbox layout is parsed."""
+
+    async def render_get(self, request: Message) -> Message:
+        print("[SERVER] GET / received")
+        return Message(payload=b"ok")
+
+    async def render_post(self, request: Message) -> Message:
+        data = request.payload
+        cf = request.opt.content_format
+        print(
+            f"[SERVER] POST / received: len={len(data)} bytes, content-format={cf}, "
+            f"head={data[: min(24, len(data))].hex()}"
+        )
+        ok, note = _try_parse_bbox(data)
+        if ok:
+            print(f"[SERVER] bbox on /: {note}")
+        else:
+            print(f"[SERVER] / not bbox ({note}), ack probe as CHANGED")
+        return Message(code=CHANGED, payload=b"OK")
+
+
+class DataResource(resource.Resource):
+    """POST /anno, /data — bbox octet-stream; invalid layout -> BAD_REQUEST."""
+
+    async def render_post(self, request: Message) -> Message:
+        data = request.payload
+        cf = request.opt.content_format
+        path = "/" + "/".join(request.opt.uri_path or ())
+        print(
+            f"[SERVER] POST {path} received: len={len(data)} bytes, content-format={cf}, "
+            f"head={data[: min(24, len(data))].hex()}"
+        )
+        ok, note = _try_parse_bbox(data)
+        if ok:
+            print(f"[SERVER] parsed {note}")
+            return Message(code=CHANGED, payload=b"OK")
+        print(f"[SERVER] bbox parse failed: {note}")
+        return Message(code=BAD_REQUEST, payload=note.encode("ascii", errors="replace")[:64])
+
+async def main():
+    site = resource.Site()
+    site.add_resource((), RootResource())
+    site.add_resource(('ping',), PingResource())
+    site.add_resource(('anno',), DataResource())
+    site.add_resource(('data',), DataResource())
+
+    #ctx = await Context.create_server_context(site, bind=('::', PORT))
+    ctx = await Context.create_server_context(site, bind=('192.168.0.241', PORT))
+    print(f"[SERVER] CoAP server listening on udp/{PORT}, resources: /, /ping, /anno, /data")
+
+    # 영구 실행
+    await asyncio.get_running_loop().create_future()
+
+def stream():
+    url = "rtsp://192.168.0.3:554/live1.sdp"
+    cap = cv2.VideoCapture(url)
+    ret, frm = cap.read()
+    window_name = 'RTSP Stream'
+    cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
+    # Set a default window size (e.g., 800x600)
+    cv2.resizeWindow(window_name, 800, 600)
+    last_anno = None
+    while ret:
+        display_frame = frm.copy()
+        if not anno_q.empty():
+            last_anno = anno_q.get()
+        if last_anno is not None:
+            h, w = display_frame.shape[:2]
+            for i, (obj, cat, x0, y0, x1, y1) in enumerate(last_anno):
+                # Draw bbox using incoming coordinates directly.
+                px0 = max(0, min(w - 1, int(x0)))
+                py0 = max(0, min(h - 1, int(y0)))
+                px1 = max(0, min(w - 1, int(x1)))
+                py1 = max(0, min(h - 1, int(y1)))
+                pt1 = (min(px0, px1), min(py0, py1))
+                pt2 = (max(px0, px1), max(py0, py1))
+                display_frame = cv2.rectangle(display_frame, pt1, pt2, (255,0,0), thickness=3)
+                # Prepare label text
+                label = f"Class:{int(cat)} Conf:{int(obj*100)}%"
+                # Position text just below the bounding box
+                text_pos = (pt1[0], min(h - 1, pt2[1] + 25))
+                display_frame = cv2.putText(display_frame, label, text_pos, cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255,255,255), 2)
+        # Resize frame to fit window
+        h, w = display_frame.shape[:2]
+        win_w, win_h = 800, 600  # You can dynamically get window size if needed
+        scale = min(win_w/w, win_h/h)
+        resized_frame = cv2.resize(display_frame, (int(w*scale), int(h*scale)))
+        cv2.imshow(window_name, resized_frame)
+        key = cv2.waitKey(1) & 0xFF
+        if key == ord('q'):
+            break
+        ret, frm = cap.read()
+
+if __name__ == '__main__':
+    th1 = threading.Thread(target=stream)
+    print("start rtsp streaming...")
+    th1.start()
+    print("start coap server")
+    asyncio.run(main())
+
+    th1.join()

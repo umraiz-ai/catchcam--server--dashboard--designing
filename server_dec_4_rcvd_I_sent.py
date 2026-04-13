@@ -1,4 +1,7 @@
 import asyncio
+import argparse
+import os
+import time
 import numpy as np
 from aiocoap import resource, Message, Context
 from aiocoap.numbers.codes import CHANGED, BAD_REQUEST
@@ -38,8 +41,9 @@ def _class_name(cat) -> str:
 
 # Index i = class id i; must match detector / CoAP payload (same names as safety_rules expects).
 CLASSES = [CLASS_ID_TO_NAME[i] for i in range(14)]
+VALID_MODES = {"ppe", "scaffold", "count_workers"}
 
-SAFETY_MODE = "ppe"
+SAFETY_MODE = "scaffold"
 RULE_CFG = RuleConfig()
 
 anno_q = queue.Queue(maxsize=5)
@@ -93,6 +97,54 @@ def _draw_safety_annotations(frame, annotations):
             frame, text, (pt1[0], ty),
             cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, max(1, thickness),
         )
+
+
+def _draw_raw_detections(frame, anno: np.ndarray):
+    """Always draw incoming CoAP boxes so payload visibility is never lost."""
+    h, w = frame.shape[:2]
+    for obj, cat, x0, y0, x1, y1 in anno:
+        px0 = max(0, min(w - 1, int(x0)))
+        py0 = max(0, min(h - 1, int(y0)))
+        px1 = max(0, min(w - 1, int(x1)))
+        py1 = max(0, min(h - 1, int(y1)))
+        pt1 = (min(px0, px1), min(py0, py1))
+        pt2 = (max(px0, px1), max(py0, py1))
+        cv2.rectangle(frame, pt1, pt2, (255, 0, 0), 2)
+        label = f"{_class_name(cat)} {int(float(obj) * 100)}%"
+        text_pos = (pt1[0], min(h - 1, pt2[1] + 20))
+        cv2.putText(
+            frame, label, text_pos,
+            cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2,
+        )
+
+
+def _parse_runtime_config():
+    global SAFETY_MODE
+    parser = argparse.ArgumentParser(description="CoAP + RTSP safety-rule server")
+    parser.add_argument(
+        "--mode",
+        choices=sorted(VALID_MODES),
+        default=None,
+        help="Safety mode: ppe, scaffold, or count_workers",
+    )
+    parser.add_argument(
+        "--max-workers",
+        type=int,
+        default=None,
+        help="Optional max worker count for count_workers mode",
+    )
+    args = parser.parse_args()
+
+    env_mode = os.environ.get("SAFETY_MODE", "").strip().lower()
+    cli_mode = (args.mode or "").strip().lower()
+    selected = cli_mode or env_mode or SAFETY_MODE
+    if selected not in VALID_MODES:
+        raise ValueError(
+            f"Unsupported safety mode '{selected}'. Use one of: {', '.join(sorted(VALID_MODES))}"
+        )
+    SAFETY_MODE = selected
+    if args.max_workers is not None:
+        RULE_CFG.max_workers = args.max_workers
 
 
 def _bbox_need_bytes(n_box: int) -> int:
@@ -195,16 +247,26 @@ def stream():
     # Set a default window size (e.g., 800x600)
     cv2.resizeWindow(window_name, 800, 600)
     last_anno = None
+    last_event_log_ts = 0.0
     while ret:
         display_frame = frm.copy()
         if not anno_q.empty():
             last_anno = anno_q.get()
         if last_anno is not None:
+            _draw_raw_detections(display_frame, last_anno)
             dets = _anno_to_dets(last_anno) if len(last_anno) else []
-            _, _, annotations = classify(
+            status, reasons, annotations = classify(
                 dets, CLASSES, display_frame.shape, mode=SAFETY_MODE, cfg=RULE_CFG,
             )
             _draw_safety_annotations(display_frame, annotations)
+            now = time.monotonic()
+            if now - last_event_log_ts >= 5.0:
+                status_text = "safe" if status == 1 else "unsafe"
+                reasons_text = ", ".join(reasons) if reasons else "none"
+                print(
+                    f"[EVENT] mode={SAFETY_MODE} status={status_text} reasons={reasons_text}"
+                )
+                last_event_log_ts = now
         # Resize frame to fit window
         h, w = display_frame.shape[:2]
         win_w, win_h = 800, 600  # You can dynamically get window size if needed
@@ -217,6 +279,10 @@ def stream():
         ret, frm = cap.read()
 
 if __name__ == '__main__':
+    _parse_runtime_config()
+    print(f"[SERVER] safety mode: {SAFETY_MODE}")
+    if RULE_CFG.max_workers is not None:
+        print(f"[SERVER] max_workers: {RULE_CFG.max_workers}")
     th1 = threading.Thread(target=stream)
     print("start rtsp streaming...")
     th1.start()

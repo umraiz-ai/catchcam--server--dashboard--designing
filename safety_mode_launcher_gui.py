@@ -1,0 +1,190 @@
+import queue
+import subprocess
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import messagebox, ttk
+
+
+PROJECT_DIR = Path(__file__).resolve().parent
+SERVER_FILE = "server_dec_4_rcvd_I_sent.py"
+MODES = ("ppe", "scaffold", "count_workers")
+
+server_proc = None
+log_queue = queue.Queue()
+
+
+def _append_log(line: str):
+    log_box.config(state="normal")
+    log_box.insert("end", line.rstrip() + "\n")
+    log_box.see("end")
+    log_box.config(state="disabled")
+
+
+def _read_stream(stream):
+    try:
+        for line in iter(stream.readline, ""):
+            if not line:
+                break
+            log_queue.put(line)
+    finally:
+        stream.close()
+
+
+def _pump_logs():
+    while True:
+        try:
+            line = log_queue.get_nowait()
+        except queue.Empty:
+            break
+        if "[EVENT]" in line:
+            _append_log(line)
+    root.after(150, _pump_logs)
+
+
+def _on_process_exit():
+    global server_proc
+    if server_proc is None:
+        return
+    code = server_proc.poll()
+    if code is None:
+        root.after(500, _on_process_exit)
+        return
+    server_proc = None
+    status_var.set("Stopped")
+    pid_var.set("-")
+    start_btn.config(state="normal")
+    stop_btn.config(state="disabled")
+
+
+def launch_server():
+    global server_proc
+    if server_proc and server_proc.poll() is None:
+        messagebox.showinfo("Already running", "Server is already running.")
+        return
+
+    mode = mode_var.get().strip()
+    if mode not in MODES:
+        messagebox.showerror("Invalid mode", "Select one of: ppe, scaffold, count_workers")
+        return
+
+    command = [
+        "conda",
+        "run",
+        "-n",
+        "npu_cam",
+        "python",
+        "-u",
+        SERVER_FILE,
+        "--mode",
+        mode,
+    ]
+
+    try:
+        server_proc = subprocess.Popen(
+            command,
+            cwd=str(PROJECT_DIR),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+        )
+    except FileNotFoundError:
+        messagebox.showerror(
+            "Conda not found",
+            "Could not find 'conda' in PATH. Open this GUI from an Anaconda/Miniconda shell, or add conda to PATH.",
+        )
+        return
+    except Exception as exc:
+        messagebox.showerror("Launch failed", str(exc))
+        return
+
+    status_var.set(f"Running ({mode})")
+    pid_var.set(str(server_proc.pid))
+    start_btn.config(state="disabled")
+    stop_btn.config(state="normal")
+
+    reader = threading.Thread(target=_read_stream, args=(server_proc.stdout,), daemon=True)
+    reader.start()
+    root.after(500, _on_process_exit)
+
+
+def stop_server():
+    global server_proc
+    if server_proc is None or server_proc.poll() is not None:
+        return
+    server_proc.terminate()
+
+
+def on_close():
+    if server_proc and server_proc.poll() is None:
+        if not messagebox.askyesno("Exit", "Server is running. Stop server and close dashboard?"):
+            return
+        server_proc.terminate()
+    root.destroy()
+
+
+root = tk.Tk()
+root.title("Safety Monitoring Dashboard")
+root.geometry("820x520")
+root.configure(bg="#f3f6fb")
+root.protocol("WM_DELETE_WINDOW", on_close)
+
+style = ttk.Style()
+style.theme_use("clam")
+style.configure("Card.TFrame", background="#ffffff")
+style.configure("Title.TLabel", background="#ffffff", foreground="#1f2937", font=("Segoe UI", 16, "bold"))
+style.configure("Text.TLabel", background="#ffffff", foreground="#334155", font=("Segoe UI", 10))
+style.configure("Status.TLabel", background="#ffffff", foreground="#0f172a", font=("Segoe UI", 10, "bold"))
+
+outer = ttk.Frame(root, padding=16, style="Card.TFrame")
+outer.pack(fill="both", expand=True, padx=18, pady=18)
+
+ttk.Label(outer, text="Safety Mode Dashboard", style="Title.TLabel").pack(anchor="w")
+ttk.Label(outer, text="Select mode and watch safety event logs (updates every 5 seconds).", style="Text.TLabel").pack(anchor="w", pady=(2, 12))
+
+control_row = ttk.Frame(outer, style="Card.TFrame")
+control_row.pack(fill="x", pady=(0, 12))
+
+ttk.Label(control_row, text="Safety Mode", style="Text.TLabel").pack(side="left", padx=(0, 8))
+mode_var = tk.StringVar(value="ppe")
+mode_menu = ttk.Combobox(control_row, textvariable=mode_var, values=MODES, state="readonly", width=20)
+mode_menu.pack(side="left")
+mode_menu.current(0)
+
+start_btn = ttk.Button(control_row, text="Start Server", command=launch_server)
+start_btn.pack(side="left", padx=10)
+stop_btn = ttk.Button(control_row, text="Stop Server", command=stop_server, state="disabled")
+stop_btn.pack(side="left")
+
+status_var = tk.StringVar(value="Stopped")
+ttk.Label(control_row, text="Status:", style="Text.TLabel").pack(side="left", padx=(24, 5))
+ttk.Label(control_row, textvariable=status_var, style="Status.TLabel").pack(side="left")
+pid_var = tk.StringVar(value="-")
+ttk.Label(control_row, text="PID:", style="Text.TLabel").pack(side="left", padx=(14, 5))
+ttk.Label(control_row, textvariable=pid_var, style="Status.TLabel").pack(side="left")
+
+log_frame = ttk.Frame(outer, style="Card.TFrame")
+log_frame.pack(fill="both", expand=True)
+ttk.Label(log_frame, text="Event Log", style="Text.TLabel").pack(anchor="w", pady=(0, 6))
+
+log_box = tk.Text(
+    log_frame,
+    height=20,
+    bg="#0f172a",
+    fg="#e2e8f0",
+    insertbackground="#e2e8f0",
+    font=("Consolas", 10),
+    relief="flat",
+    padx=10,
+    pady=10,
+    state="disabled",
+)
+log_box.pack(side="left", fill="both", expand=True)
+
+scroll = ttk.Scrollbar(log_frame, orient="vertical", command=log_box.yview)
+scroll.pack(side="right", fill="y")
+log_box.configure(yscrollcommand=scroll.set)
+
+_pump_logs()
+root.mainloop()

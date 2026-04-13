@@ -2,6 +2,7 @@ import queue
 import subprocess
 import threading
 import tkinter as tk
+import ctypes
 from pathlib import Path
 from tkinter import messagebox, ttk
 
@@ -12,6 +13,16 @@ MODES = ("ppe", "scaffold", "count_workers")
 
 server_proc = None
 log_queue = queue.Queue()
+rtsp_hwnd = None
+
+GWL_STYLE = -16
+WS_CAPTION = 0x00C00000
+WS_THICKFRAME = 0x00040000
+WS_MINIMIZEBOX = 0x00020000
+WS_MAXIMIZEBOX = 0x00010000
+WS_SYSMENU = 0x00080000
+WS_CHILD = 0x40000000
+WS_VISIBLE = 0x10000000
 
 
 def _append_log(line: str):
@@ -43,7 +54,7 @@ def _pump_logs():
 
 
 def _on_process_exit():
-    global server_proc
+    global server_proc, rtsp_hwnd
     if server_proc is None:
         return
     code = server_proc.poll()
@@ -53,6 +64,7 @@ def _on_process_exit():
     server_proc = None
     status_var.set("Stopped")
     pid_var.set("-")
+    rtsp_hwnd = None
     start_btn.config(state="normal")
     stop_btn.config(state="disabled")
 
@@ -76,6 +88,34 @@ def _stop_process_tree(proc):
             proc.terminate()
         except Exception:
             pass
+
+
+def _resize_docked_window(_event=None):
+    if not rtsp_hwnd:
+        return
+    user32 = ctypes.windll.user32
+    w = max(1, video_host.winfo_width())
+    h = max(1, video_host.winfo_height())
+    user32.MoveWindow(rtsp_hwnd, 0, 0, w, h, True)
+
+
+def _dock_rtsp_window(remaining_tries=20):
+    global rtsp_hwnd
+    if server_proc is None or server_proc.poll() is not None:
+        return
+    user32 = ctypes.windll.user32
+    hwnd = user32.FindWindowW(None, "RTSP Stream")
+    if hwnd:
+        rtsp_hwnd = hwnd
+        user32.SetParent(hwnd, video_host.winfo_id())
+        style = user32.GetWindowLongW(hwnd, GWL_STYLE)
+        style = style & ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU)
+        style = style | WS_CHILD | WS_VISIBLE
+        user32.SetWindowLongW(hwnd, GWL_STYLE, style)
+        _resize_docked_window()
+        return
+    if remaining_tries > 0:
+        root.after(400, lambda: _dock_rtsp_window(remaining_tries - 1))
 
 
 def launch_server():
@@ -128,6 +168,7 @@ def launch_server():
     reader = threading.Thread(target=_read_stream, args=(server_proc.stdout,), daemon=True)
     reader.start()
     root.after(500, _on_process_exit)
+    root.after(900, _dock_rtsp_window)
 
 
 def stop_server():
@@ -147,7 +188,7 @@ def on_close():
 
 root = tk.Tk()
 root.title("Safety Monitoring Dashboard")
-root.geometry("820x520")
+root.geometry("1100x720")
 root.configure(bg="#f3f6fb")
 root.protocol("WM_DELETE_WINDOW", on_close)
 
@@ -185,9 +226,17 @@ pid_var = tk.StringVar(value="-")
 ttk.Label(control_row, text="PID:", style="Text.TLabel").pack(side="left", padx=(14, 5))
 ttk.Label(control_row, textvariable=pid_var, style="Status.TLabel").pack(side="left")
 
+video_frame = ttk.Frame(outer, style="Card.TFrame")
+video_frame.pack(fill="x", pady=(0, 10))
+ttk.Label(video_frame, text="Live RTSP View", style="Text.TLabel").pack(anchor="w", pady=(0, 6))
+video_host = tk.Frame(video_frame, bg="#000000", height=390, highlightthickness=1, highlightbackground="#334155")
+video_host.pack(fill="x", expand=False)
+video_host.pack_propagate(False)
+video_host.bind("<Configure>", _resize_docked_window)
+
 log_frame = ttk.Frame(outer, style="Card.TFrame")
 log_frame.pack(fill="both", expand=True)
-ttk.Label(log_frame, text="Event Log", style="Text.TLabel").pack(anchor="w", pady=(0, 6))
+ttk.Label(log_frame, text="Safety Event Log", style="Text.TLabel").pack(anchor="w", pady=(0, 6))
 
 log_box = tk.Text(
     log_frame,

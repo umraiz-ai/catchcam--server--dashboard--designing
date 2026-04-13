@@ -7,6 +7,8 @@ import cv2
 import queue
 import threading
 
+from safety_rules import RuleConfig, classify
+
 PORT = 5688
 _FLOATS_PER_BOX = 6
 _MAX_BOXES = 10_000
@@ -33,7 +35,64 @@ def _class_name(cat) -> str:
     i = int(cat)
     return CLASS_ID_TO_NAME.get(i, str(i))
 
+
+# Index i = class id i; must match detector / CoAP payload (same names as safety_rules expects).
+CLASSES = [CLASS_ID_TO_NAME[i] for i in range(14)]
+
+SAFETY_MODE = "ppe"
+RULE_CFG = RuleConfig()
+
 anno_q = queue.Queue(maxsize=5)
+
+
+def _anno_to_dets(anno: np.ndarray):
+    """Map wire rows (obj, cat, x0, y0, x1, y1) to safety_rules Det dicts."""
+    out = []
+    for row in anno:
+        obj, cat, x0, y0, x1, y1 = row
+        out.append({
+            "x1": float(x0),
+            "y1": float(y0),
+            "x2": float(x1),
+            "y2": float(y1),
+            "conf": float(obj),
+            "cls_id": int(cat),
+        })
+    return out
+
+
+def _draw_safety_annotations(frame, annotations):
+    """Draw classify() annotations (boxes + text; x1<0 => banner lines)."""
+    h, w = frame.shape[:2]
+    banner_y = 22
+    line_step = 22
+    for ann in annotations:
+        x1 = int(ann["x1"])
+        y1 = int(ann["y1"])
+        x2 = int(ann["x2"])
+        y2 = int(ann["y2"])
+        text = str(ann["text"])
+        color = tuple(int(c) for c in ann["color"])
+        thickness = int(ann.get("thickness", 2))
+        if x1 < 0:
+            cv2.putText(
+                frame, text, (8, min(h - 4, banner_y)),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, thickness,
+            )
+            banner_y += line_step
+            continue
+        x1c = max(0, min(w - 1, x1))
+        y1c = max(0, min(h - 1, y1))
+        x2c = max(0, min(w - 1, x2))
+        y2c = max(0, min(h - 1, y2))
+        pt1 = (min(x1c, x2c), min(y1c, y2c))
+        pt2 = (max(x1c, x2c), max(y1c, y2c))
+        cv2.rectangle(frame, pt1, pt2, color, thickness)
+        ty = max(0, pt1[1] - 6)
+        cv2.putText(
+            frame, text, (pt1[0], ty),
+            cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, max(1, thickness),
+        )
 
 
 def _bbox_need_bytes(n_box: int) -> int:
@@ -141,21 +200,11 @@ def stream():
         if not anno_q.empty():
             last_anno = anno_q.get()
         if last_anno is not None:
-            h, w = display_frame.shape[:2]
-            for i, (obj, cat, x0, y0, x1, y1) in enumerate(last_anno):
-                # Draw bbox using incoming coordinates directly.
-                px0 = max(0, min(w - 1, int(x0)))
-                py0 = max(0, min(h - 1, int(y0)))
-                px1 = max(0, min(w - 1, int(x1)))
-                py1 = max(0, min(h - 1, int(y1)))
-                pt1 = (min(px0, px1), min(py0, py1))
-                pt2 = (max(px0, px1), max(py0, py1))
-                display_frame = cv2.rectangle(display_frame, pt1, pt2, (255,0,0), thickness=3)
-                # Prepare label text
-                label = f"{_class_name(cat)} Conf:{int(obj*100)}%"
-                # Position text just below the bounding box
-                text_pos = (pt1[0], min(h - 1, pt2[1] + 25))
-                display_frame = cv2.putText(display_frame, label, text_pos, cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255,255,255), 2)
+            dets = _anno_to_dets(last_anno) if len(last_anno) else []
+            _, _, annotations = classify(
+                dets, CLASSES, display_frame.shape, mode=SAFETY_MODE, cfg=RULE_CFG,
+            )
+            _draw_safety_annotations(display_frame, annotations)
         # Resize frame to fit window
         h, w = display_frame.shape[:2]
         win_w, win_h = 800, 600  # You can dynamically get window size if needed

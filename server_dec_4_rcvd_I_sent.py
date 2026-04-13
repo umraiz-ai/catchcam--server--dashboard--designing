@@ -2,6 +2,7 @@ import asyncio
 import argparse
 import os
 import time
+from datetime import datetime
 import numpy as np
 from aiocoap import resource, Message, Context
 from aiocoap.numbers.codes import CHANGED, BAD_REQUEST
@@ -261,16 +262,28 @@ def stream():
             _draw_safety_annotations(display_frame, annotations)
             now = time.monotonic()
             if now - last_event_log_ts >= 5.0:
+                summary_lines = [
+                    str(a.get("text", ""))
+                    for a in annotations
+                    if int(a.get("x1", 0)) < 0 and str(a.get("text", "")).strip()
+                ]
                 status_text = "safe" if status == 1 else "unsafe"
                 reasons_text = ", ".join(reasons) if reasons else "none"
+                summary = " || ".join(summary_lines) if summary_lines else f"{status_text} | {reasons_text}"
+                ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 print(
-                    f"[EVENT] mode={SAFETY_MODE} status={status_text} reasons={reasons_text}"
+                    f"[EVENT] {ts} | mode={SAFETY_MODE} | {summary}"
                 )
                 last_event_log_ts = now
         # Resize frame to fit window
         h, w = display_frame.shape[:2]
-        win_w, win_h = 800, 600  # You can dynamically get window size if needed
-        scale = min(win_w/w, win_h/h)
+        try:
+            _, _, win_w, win_h = cv2.getWindowImageRect(window_name)
+            if win_w <= 0 or win_h <= 0:
+                win_w, win_h = w, h
+        except cv2.error:
+            win_w, win_h = w, h
+        scale = min(win_w / w, win_h / h)
         resized_frame = cv2.resize(display_frame, (int(w*scale), int(h*scale)))
         cv2.imshow(window_name, resized_frame)
         key = cv2.waitKey(1) & 0xFF

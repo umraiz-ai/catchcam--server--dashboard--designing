@@ -188,7 +188,7 @@ def on_close():
 
 root = tk.Tk()
 root.title("Safety Monitoring Dashboard")
-root.geometry("1100x720")
+root.geometry("1280x820")
 root.configure(bg="#f3f6fb")
 root.protocol("WM_DELETE_WINDOW", on_close)
 
@@ -227,20 +227,20 @@ ttk.Label(control_row, text="PID:", style="Text.TLabel").pack(side="left", padx=
 ttk.Label(control_row, textvariable=pid_var, style="Status.TLabel").pack(side="left")
 
 video_frame = ttk.Frame(outer, style="Card.TFrame")
-video_frame.pack(fill="x", pady=(0, 10))
+video_frame.pack(fill="both", expand=True, pady=(0, 10))
 ttk.Label(video_frame, text="Live RTSP View", style="Text.TLabel").pack(anchor="w", pady=(0, 6))
-video_host = tk.Frame(video_frame, bg="#000000", height=390, highlightthickness=1, highlightbackground="#334155")
-video_host.pack(fill="x", expand=False)
+video_host = tk.Frame(video_frame, bg="#000000", height=560, highlightthickness=1, highlightbackground="#334155")
+video_host.pack(fill="both", expand=True)
 video_host.pack_propagate(False)
 video_host.bind("<Configure>", _resize_docked_window)
 
 log_frame = ttk.Frame(outer, style="Card.TFrame")
-log_frame.pack(fill="both", expand=True)
+log_frame.pack(fill="x", expand=False)
 ttk.Label(log_frame, text="Safety Event Log", style="Text.TLabel").pack(anchor="w", pady=(0, 6))
 
 log_box = tk.Text(
     log_frame,
-    height=20,
+    height=10,
     bg="#0f172a",
     fg="#e2e8f0",
     insertbackground="#e2e8f0",

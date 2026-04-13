@@ -57,6 +57,27 @@ def _on_process_exit():
     stop_btn.config(state="disabled")
 
 
+def _stop_process_tree(proc):
+    """Stop conda-run parent and spawned server process on Windows."""
+    if proc is None or proc.poll() is not None:
+        return
+    pid = proc.pid
+    try:
+        # /T kills child processes; /F ensures cv2 window process exits too.
+        subprocess.run(
+            ["taskkill", "/PID", str(pid), "/T", "/F"],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        # Fallback if taskkill fails for any reason.
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+
+
 def launch_server():
     global server_proc
     if server_proc and server_proc.poll() is None:
@@ -113,14 +134,14 @@ def stop_server():
     global server_proc
     if server_proc is None or server_proc.poll() is not None:
         return
-    server_proc.terminate()
+    _stop_process_tree(server_proc)
 
 
 def on_close():
     if server_proc and server_proc.poll() is None:
         if not messagebox.askyesno("Exit", "Server is running. Stop server and close dashboard?"):
             return
-        server_proc.terminate()
+        _stop_process_tree(server_proc)
     root.destroy()
 
 

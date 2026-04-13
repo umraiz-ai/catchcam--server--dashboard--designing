@@ -11,6 +11,28 @@ PORT = 5688
 _FLOATS_PER_BOX = 6
 _MAX_BOXES = 10_000
 
+CLASS_ID_TO_NAME = {
+    0: "cement_truck",
+    1: "compactor",
+    2: "dump_truck",
+    3: "excavator",
+    4: "grader",
+    5: "mobile_crane",
+    6: "tower_crane",
+    7: "Crane_Hook",
+    8: "worker",
+    9: "Hardhat",
+    10: "Red_Hardhat",
+    11: "scaffolds",
+    12: "Lifted Load",
+    13: "Hook",
+}
+
+
+def _class_name(cat) -> str:
+    i = int(cat)
+    return CLASS_ID_TO_NAME.get(i, str(i))
+
 anno_q = queue.Queue(maxsize=5)
 
 
@@ -34,7 +56,7 @@ def _try_parse_bbox(data: bytes):
             anno_q.put(anno)
         for i, (obj, cat, x0, y0, x1, y1) in enumerate(anno):
             print(
-                f"[SERVER] [{i}] Class:{int(cat)} | Obj:{int(obj * 100)}% "
+                f"[SERVER] [{i}] Class:{_class_name(cat)} | Obj:{int(obj * 100)}% "
                 f"| Box: ({int(x0)}, {int(y0)}) -> ({int(x1)}, {int(y1)})"
             )
     return True, f"n_box={n_box}"
@@ -130,7 +152,7 @@ def stream():
                 pt2 = (max(px0, px1), max(py0, py1))
                 display_frame = cv2.rectangle(display_frame, pt1, pt2, (255,0,0), thickness=3)
                 # Prepare label text
-                label = f"Class:{int(cat)} Conf:{int(obj*100)}%"
+                label = f"{_class_name(cat)} Conf:{int(obj*100)}%"
                 # Position text just below the bounding box
                 text_pos = (pt1[0], min(h - 1, pt2[1] + 25))
                 display_frame = cv2.putText(display_frame, label, text_pos, cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255,255,255), 2)

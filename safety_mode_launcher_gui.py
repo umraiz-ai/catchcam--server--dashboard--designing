@@ -354,8 +354,15 @@ video_host = tk.Frame(
 video_host.pack(anchor="nw")
 video_host.pack_propagate(False)
 
-events_outer = ttk.LabelFrame(outer, text="Events log", padding=8)
-events_outer.pack(fill="both", expand=True, pady=(8, 0))
+events_outer = ttk.LabelFrame(
+    outer,
+    text="Events log",
+    padding=8,
+    width=RTSP_EMBED_W + 2,
+    height=340,
+)
+events_outer.pack(anchor="nw", fill="none", expand=False, pady=(8, 0))
+events_outer.pack_propagate(False)
 
 log_frame = ttk.Frame(events_outer, style="Card.TFrame")
 log_frame.pack(fill="both", expand=True)

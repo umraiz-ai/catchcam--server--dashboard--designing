@@ -294,8 +294,9 @@ def on_mode_changed(_event=None):
 
 root = tk.Tk()
 root.title("Safety Monitoring Dashboard")
-root.geometry("1500x980")
-root.minsize(1280, 860)
+# Keep window width close to content width (RTSP/events column) to avoid empty right-side area.
+root.geometry("900x980")
+root.minsize(860, 860)
 root.configure(bg="#f3f6fb")
 root.protocol("WM_DELETE_WINDOW", on_close)
 
@@ -309,7 +310,7 @@ style.configure("TLabelframe", background="#ffffff")
 style.configure("TLabelframe.Label", background="#ffffff", foreground="#1f2937", font=("Segoe UI", 11, "bold"))
 
 outer = ttk.Frame(root, padding=16, style="Card.TFrame")
-outer.pack(fill="both", expand=True, padx=18, pady=18)
+outer.pack(anchor="nw", fill="both", expand=False, padx=18, pady=18)
 
 ttk.Label(outer, text="Safety Mode Dashboard", style="Title.TLabel").pack(anchor="w")
 ttk.Label(

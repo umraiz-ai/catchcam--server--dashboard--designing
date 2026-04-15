@@ -1,8 +1,10 @@
 import asyncio
 import argparse
 import os
+import sys
 import time
 from datetime import datetime
+from pathlib import Path
 import numpy as np
 from aiocoap import resource, Message, Context
 from aiocoap.numbers.codes import CHANGED, BAD_REQUEST
@@ -47,7 +49,23 @@ VALID_MODES = {"ppe", "scaffold", "count_workers"}
 SAFETY_MODE = "scaffold"
 RULE_CFG = RuleConfig()
 
+# Written by stream(); dashboard tails this file (stdout piped from GUI is unreliable on Windows).
+EVENTS_LOG_PATH = ""
+
 anno_q = queue.Queue(maxsize=5)
+
+
+def _emit_event_line(line: str) -> None:
+    """Print and append to events log file so the Tk dashboard can poll the file."""
+    print(line, flush=True)
+    if not EVENTS_LOG_PATH:
+        return
+    try:
+        with open(EVENTS_LOG_PATH, "a", encoding="utf-8", newline="\n") as f:
+            f.write(line + "\n")
+            f.flush()
+    except OSError:
+        pass
 
 
 def _anno_to_dets(anno: np.ndarray):
@@ -120,7 +138,8 @@ def _draw_raw_detections(frame, anno: np.ndarray):
 
 
 def _parse_runtime_config():
-    global SAFETY_MODE
+    global SAFETY_MODE, EVENTS_LOG_PATH
+    _default_events = Path(__file__).resolve().parent / "safety_dashboard_events.log"
     parser = argparse.ArgumentParser(description="CoAP + RTSP safety-rule server")
     parser.add_argument(
         "--mode",
@@ -134,6 +153,11 @@ def _parse_runtime_config():
         default=None,
         help="Optional max worker count for count_workers mode",
     )
+    parser.add_argument(
+        "--events-log",
+        default=str(_default_events),
+        help="Append each [EVENT] line to this UTF-8 file (dashboard reads it).",
+    )
     args = parser.parse_args()
 
     env_mode = os.environ.get("SAFETY_MODE", "").strip().lower()
@@ -146,6 +170,7 @@ def _parse_runtime_config():
     SAFETY_MODE = selected
     if args.max_workers is not None:
         RULE_CFG.max_workers = args.max_workers
+    EVENTS_LOG_PATH = os.path.abspath(args.events_log) if args.events_log else ""
 
 
 def _bbox_need_bytes(n_box: int) -> int:
@@ -240,6 +265,10 @@ async def main():
     await asyncio.get_running_loop().create_future()
 
 def stream():
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+    except Exception:
+        pass
     url = "rtsp://192.168.0.3:554/live1.sdp"
     cap = cv2.VideoCapture(url)
     ret, frm = cap.read()
@@ -248,33 +277,35 @@ def stream():
     # Set a default window size (e.g., 800x600)
     cv2.resizeWindow(window_name, 800, 600)
     last_anno = None
-    last_event_log_ts = 0.0
+    # First [EVENT] soon after start; then one every EVENT_LOG_INTERVAL_SEC.
+    EVENT_LOG_INTERVAL_SEC = 7.0
+    last_event_log_ts = -EVENT_LOG_INTERVAL_SEC
     while ret:
         display_frame = frm.copy()
         if not anno_q.empty():
             last_anno = anno_q.get()
+        dets = _anno_to_dets(last_anno) if (last_anno is not None and len(last_anno)) else []
+        status, reasons, annotations = classify(
+            dets, CLASSES, display_frame.shape, mode=SAFETY_MODE, cfg=RULE_CFG,
+        )
         if last_anno is not None:
             _draw_raw_detections(display_frame, last_anno)
-            dets = _anno_to_dets(last_anno) if len(last_anno) else []
-            status, reasons, annotations = classify(
-                dets, CLASSES, display_frame.shape, mode=SAFETY_MODE, cfg=RULE_CFG,
-            )
             _draw_safety_annotations(display_frame, annotations)
-            now = time.monotonic()
-            if now - last_event_log_ts >= 5.0:
-                summary_lines = [
-                    str(a.get("text", ""))
-                    for a in annotations
-                    if int(a.get("x1", 0)) < 0 and str(a.get("text", "")).strip()
-                ]
-                status_text = "safe" if status == 1 else "unsafe"
-                reasons_text = ", ".join(reasons) if reasons else "none"
-                summary = " || ".join(summary_lines) if summary_lines else f"{status_text} | {reasons_text}"
-                ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                print(
-                    f"[EVENT] {ts} | mode={SAFETY_MODE} | {summary}"
-                )
-                last_event_log_ts = now
+        now = time.monotonic()
+        if now - last_event_log_ts >= EVENT_LOG_INTERVAL_SEC:
+            summary_lines = [
+                str(a.get("text", ""))
+                for a in annotations
+                if int(a.get("x1", 0)) < 0 and str(a.get("text", "")).strip()
+            ]
+            status_text = "safe" if status == 1 else "unsafe"
+            reasons_text = ", ".join(reasons) if reasons else "none"
+            details = " || ".join(summary_lines) if summary_lines else f"{status_text} | {reasons_text}"
+            ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            _emit_event_line(
+                f"[EVENT] {ts} | mode={SAFETY_MODE} | outcome={status_text} | {details}"
+            )
+            last_event_log_ts = now
         # Resize frame to fit window
         h, w = display_frame.shape[:2]
         try:

@@ -11,6 +11,10 @@ PROJECT_DIR = Path(__file__).resolve().parent
 SERVER_FILE = "server_dec_4_rcvd_I_sent.py"
 MODES = ("ppe", "scaffold", "count_workers")
 
+# Match server_dec_4_rcvd_I_sent.py: cv2.resizeWindow("RTSP Stream", 800, 600)
+RTSP_EMBED_W = 800
+RTSP_EMBED_H = 600
+
 server_proc = None
 log_queue = queue.Queue()
 rtsp_hwnd = None
@@ -91,12 +95,11 @@ def _stop_process_tree(proc):
 
 
 def _resize_docked_window(_event=None):
+    """Keep embedded OpenCV client at the same size as the undocked window (800x600)."""
     if not rtsp_hwnd:
         return
     user32 = ctypes.windll.user32
-    w = max(1, video_host.winfo_width())
-    h = max(1, video_host.winfo_height())
-    user32.MoveWindow(rtsp_hwnd, 0, 0, w, h, True)
+    user32.MoveWindow(rtsp_hwnd, 0, 0, RTSP_EMBED_W, RTSP_EMBED_H, True)
 
 
 def _dock_rtsp_window(remaining_tries=20):
@@ -112,6 +115,7 @@ def _dock_rtsp_window(remaining_tries=20):
         style = style & ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU)
         style = style | WS_CHILD | WS_VISIBLE
         user32.SetWindowLongW(hwnd, GWL_STYLE, style)
+        root.update_idletasks()
         _resize_docked_window()
         return
     if remaining_tries > 0:
@@ -188,7 +192,7 @@ def on_close():
 
 root = tk.Tk()
 root.title("Safety Monitoring Dashboard")
-root.geometry("1280x820")
+root.geometry("1100x780")
 root.configure(bg="#f3f6fb")
 root.protocol("WM_DELETE_WINDOW", on_close)
 
@@ -227,12 +231,18 @@ ttk.Label(control_row, text="PID:", style="Text.TLabel").pack(side="left", padx=
 ttk.Label(control_row, textvariable=pid_var, style="Status.TLabel").pack(side="left")
 
 video_frame = ttk.Frame(outer, style="Card.TFrame")
-video_frame.pack(fill="both", expand=True, pady=(0, 10))
+video_frame.pack(fill="x", expand=False, pady=(0, 10))
 ttk.Label(video_frame, text="Live RTSP View", style="Text.TLabel").pack(anchor="w", pady=(0, 6))
-video_host = tk.Frame(video_frame, bg="#000000", height=560, highlightthickness=1, highlightbackground="#334155")
-video_host.pack(fill="both", expand=True)
+video_host = tk.Frame(
+    video_frame,
+    bg="#0f172a",
+    width=RTSP_EMBED_W + 2,
+    height=RTSP_EMBED_H + 2,
+    highlightthickness=1,
+    highlightbackground="#334155",
+)
+video_host.pack(anchor="nw")
 video_host.pack_propagate(False)
-video_host.bind("<Configure>", _resize_docked_window)
 
 log_frame = ttk.Frame(outer, style="Card.TFrame")
 log_frame.pack(fill="x", expand=False)

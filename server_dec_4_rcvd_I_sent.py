@@ -277,13 +277,23 @@ def stream():
     # Set a default window size (e.g., 800x600)
     cv2.resizeWindow(window_name, 800, 600)
     last_anno = None
-    # First [EVENT] soon after start; then one every EVENT_LOG_INTERVAL_SEC.
+    # Monotonic time of last anno_q.get(); None means no CoAP payload received yet this session.
+    last_coap_rx_ts = None
+    # Drop stale boxes if no new CoAP within this window (stops ghost logs/overlays).
+    COAP_SILENCE_CLEAR_SEC = float(os.environ.get("COAP_SILENCE_CLEAR_SEC", "15"))
+    # Only log [EVENT] if a CoAP frame arrived within this window (avoids "safe" on stale last_anno).
+    COAP_RECENT_FOR_LOG_SEC = float(os.environ.get("COAP_RECENT_FOR_LOG_SEC", "15"))
     EVENT_LOG_INTERVAL_SEC = 7.0
     last_event_log_ts = -EVENT_LOG_INTERVAL_SEC
     while ret:
         display_frame = frm.copy()
+        now = time.monotonic()
         if not anno_q.empty():
             last_anno = anno_q.get()
+            last_coap_rx_ts = now
+        if last_coap_rx_ts is not None and (now - last_coap_rx_ts) > COAP_SILENCE_CLEAR_SEC:
+            last_anno = None
+            last_coap_rx_ts = None
         dets = _anno_to_dets(last_anno) if (last_anno is not None and len(last_anno)) else []
         status, reasons, annotations = classify(
             dets, CLASSES, display_frame.shape, mode=SAFETY_MODE, cfg=RULE_CFG,
@@ -291,20 +301,24 @@ def stream():
         if last_anno is not None:
             _draw_raw_detections(display_frame, last_anno)
             _draw_safety_annotations(display_frame, annotations)
-        now = time.monotonic()
         if now - last_event_log_ts >= EVENT_LOG_INTERVAL_SEC:
-            summary_lines = [
-                str(a.get("text", ""))
-                for a in annotations
-                if int(a.get("x1", 0)) < 0 and str(a.get("text", "")).strip()
-            ]
-            status_text = "safe" if status == 1 else "unsafe"
-            reasons_text = ", ".join(reasons) if reasons else "none"
-            details = " || ".join(summary_lines) if summary_lines else f"{status_text} | {reasons_text}"
-            ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            _emit_event_line(
-                f"[EVENT] {ts} | mode={SAFETY_MODE} | outcome={status_text} | {details}"
+            coap_recent = (
+                last_coap_rx_ts is not None
+                and (now - last_coap_rx_ts) <= COAP_RECENT_FOR_LOG_SEC
             )
+            if len(dets) > 0 and coap_recent:
+                summary_lines = [
+                    str(a.get("text", ""))
+                    for a in annotations
+                    if int(a.get("x1", 0)) < 0 and str(a.get("text", "")).strip()
+                ]
+                status_text = "safe" if status == 1 else "unsafe"
+                reasons_text = ", ".join(reasons) if reasons else "none"
+                details = " || ".join(summary_lines) if summary_lines else f"{status_text} | {reasons_text}"
+                ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                _emit_event_line(
+                    f"[EVENT] {ts} | mode={SAFETY_MODE} | outcome={status_text} | {details}"
+                )
             last_event_log_ts = now
         # Resize frame to fit window
         h, w = display_frame.shape[:2]

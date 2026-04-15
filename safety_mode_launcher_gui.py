@@ -193,7 +193,7 @@ def launch_server():
     log_box.config(state="disabled")
     _append_log(
         f"Session started — reading events from:\n{events_path}\n"
-        "(Lines appear every ~7s while the RTSP loop runs.)\n"
+        "(Lines appear every ~7s while boxes are present in the CoAP payload.)\n"
     )
 
     py_exe = _conda_env_python("npu_cam")
@@ -285,7 +285,7 @@ outer.pack(fill="both", expand=True, padx=18, pady=18)
 ttk.Label(outer, text="Safety Mode Dashboard", style="Title.TLabel").pack(anchor="w")
 ttk.Label(
     outer,
-    text="Safety outcome (safe/unsafe) matches the overlay on the video and is logged below every 7 seconds.",
+    text="When CoAP sends at least one bounding box, outcome (safe/unsafe) is logged below every ~7s (same as on-video banner).",
     style="Text.TLabel",
 ).pack(anchor="w", pady=(2, 12))
 
@@ -353,8 +353,8 @@ log_box = tk.Text(
 )
 log_box.insert(
     "1.0",
-    "Click “Start Server”. Safety events will list here (timestamp + outcome). "
-    "They are read from safety_dashboard_events.log so they show reliably on Windows.\n\n",
+    "Click “Start Server”. When the detector sends at least one bbox over CoAP, events appear here "
+    "(timestamp + outcome, ~7s apart). Read from safety_dashboard_events.log.\n\n",
 )
 log_box.config(state="disabled")
 log_box.pack(side="left", fill="both", expand=True)

@@ -51,6 +51,7 @@ RULE_CFG = RuleConfig()
 
 # Written by stream(); dashboard tails this file (stdout piped from GUI is unreliable on Windows).
 EVENTS_LOG_PATH = ""
+MODE_STATE_PATH = ""
 
 anno_q = queue.Queue(maxsize=5)
 
@@ -66,6 +67,22 @@ def _emit_event_line(line: str) -> None:
             f.flush()
     except OSError:
         pass
+
+
+def _load_runtime_mode_from_file() -> bool:
+    """Update SAFETY_MODE from MODE_STATE_PATH if file has a valid mode."""
+    global SAFETY_MODE
+    if not MODE_STATE_PATH:
+        return False
+    try:
+        txt = Path(MODE_STATE_PATH).read_text(encoding="utf-8").strip().lower()
+    except OSError:
+        return False
+    if txt in VALID_MODES and txt != SAFETY_MODE:
+        SAFETY_MODE = txt
+        print(f"[SERVER] runtime mode switched to: {SAFETY_MODE}", flush=True)
+        return True
+    return False
 
 
 def _anno_to_dets(anno: np.ndarray):
@@ -138,8 +155,9 @@ def _draw_raw_detections(frame, anno: np.ndarray):
 
 
 def _parse_runtime_config():
-    global SAFETY_MODE, EVENTS_LOG_PATH
+    global SAFETY_MODE, EVENTS_LOG_PATH, MODE_STATE_PATH
     _default_events = Path(__file__).resolve().parent / "safety_dashboard_events.log"
+    _default_mode_state = Path(__file__).resolve().parent / "safety_mode_state.txt"
     parser = argparse.ArgumentParser(description="CoAP + RTSP safety-rule server")
     parser.add_argument(
         "--mode",
@@ -158,6 +176,11 @@ def _parse_runtime_config():
         default=str(_default_events),
         help="Append each [EVENT] line to this UTF-8 file (dashboard reads it).",
     )
+    parser.add_argument(
+        "--mode-file",
+        default=str(_default_mode_state),
+        help="UTF-8 file polled at runtime for mode value (ppe/scaffold/count_workers).",
+    )
     args = parser.parse_args()
 
     env_mode = os.environ.get("SAFETY_MODE", "").strip().lower()
@@ -171,6 +194,12 @@ def _parse_runtime_config():
     if args.max_workers is not None:
         RULE_CFG.max_workers = args.max_workers
     EVENTS_LOG_PATH = os.path.abspath(args.events_log) if args.events_log else ""
+    MODE_STATE_PATH = os.path.abspath(args.mode_file) if args.mode_file else ""
+    if MODE_STATE_PATH:
+        try:
+            Path(MODE_STATE_PATH).write_text(SAFETY_MODE + "\n", encoding="utf-8")
+        except OSError:
+            pass
 
 
 def _bbox_need_bytes(n_box: int) -> int:
@@ -284,10 +313,15 @@ def stream():
     # Only log [EVENT] if a CoAP frame arrived within this window (avoids "safe" on stale last_anno).
     COAP_RECENT_FOR_LOG_SEC = float(os.environ.get("COAP_RECENT_FOR_LOG_SEC", "15"))
     EVENT_LOG_INTERVAL_SEC = 7.0
+    MODE_POLL_INTERVAL_SEC = 0.5
     last_event_log_ts = -EVENT_LOG_INTERVAL_SEC
+    last_mode_poll_ts = -MODE_POLL_INTERVAL_SEC
     while ret:
         display_frame = frm.copy()
         now = time.monotonic()
+        if now - last_mode_poll_ts >= MODE_POLL_INTERVAL_SEC:
+            _load_runtime_mode_from_file()
+            last_mode_poll_ts = now
         if not anno_q.empty():
             last_anno = anno_q.get()
             last_coap_rx_ts = now

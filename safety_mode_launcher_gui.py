@@ -15,6 +15,7 @@ SERVER_FILE = "server_dec_4_rcvd_I_sent.py"
 MODES = ("ppe", "scaffold", "count_workers")
 # Same path as server default --events-log; dashboard tails this file (reliable on Windows).
 EVENT_LOG_FILE = PROJECT_DIR / "safety_dashboard_events.log"
+MODE_STATE_FILE = PROJECT_DIR / "safety_mode_state.txt"
 
 # Match server_dec_4_rcvd_I_sent.py: cv2.resizeWindow("RTSP Stream", 800, 600)
 RTSP_EMBED_W = 800
@@ -40,6 +41,16 @@ def _append_log(line: str):
     log_box.insert("end", line.rstrip() + "\n")
     log_box.see("end")
     log_box.config(state="disabled")
+
+
+def _write_mode_state(mode: str):
+    mode = (mode or "").strip().lower()
+    if mode not in MODES:
+        return
+    try:
+        MODE_STATE_FILE.write_text(mode + "\n", encoding="utf-8")
+    except OSError:
+        pass
 
 
 def _poll_events_file():
@@ -180,6 +191,7 @@ def launch_server():
     if mode not in MODES:
         messagebox.showerror("Invalid mode", "Select one of: ppe, scaffold, count_workers")
         return
+    _write_mode_state(mode)
 
     script_path = str(PROJECT_DIR / SERVER_FILE)
     events_path = str(EVENT_LOG_FILE.resolve())
@@ -198,7 +210,12 @@ def launch_server():
 
     py_exe = _conda_env_python("npu_cam")
     if py_exe:
-        command = [py_exe, "-u", script_path, "--mode", mode, "--events-log", events_path]
+        command = [
+            py_exe, "-u", script_path,
+            "--mode", mode,
+            "--events-log", events_path,
+            "--mode-file", str(MODE_STATE_FILE.resolve()),
+        ]
     else:
         command = [
             "conda",
@@ -212,6 +229,8 @@ def launch_server():
             mode,
             "--events-log",
             events_path,
+            "--mode-file",
+            str(MODE_STATE_FILE.resolve()),
         ]
 
     env = os.environ.copy()
@@ -263,6 +282,16 @@ def on_close():
     root.destroy()
 
 
+def on_mode_changed(_event=None):
+    mode = mode_var.get().strip()
+    if mode not in MODES:
+        return
+    _write_mode_state(mode)
+    if server_proc is not None and server_proc.poll() is None:
+        status_var.set(f"Running ({mode})")
+        _append_log(f"[DASHBOARD] Mode changed at runtime to: {mode}")
+
+
 root = tk.Tk()
 root.title("Safety Monitoring Dashboard")
 root.geometry("1500x980")
@@ -297,6 +326,7 @@ mode_var = tk.StringVar(value="ppe")
 mode_menu = ttk.Combobox(control_row, textvariable=mode_var, values=MODES, state="readonly", width=20)
 mode_menu.pack(side="left")
 mode_menu.current(0)
+mode_menu.bind("<<ComboboxSelected>>", on_mode_changed)
 
 start_btn = ttk.Button(control_row, text="Start Server", command=launch_server)
 start_btn.pack(side="left", padx=10)

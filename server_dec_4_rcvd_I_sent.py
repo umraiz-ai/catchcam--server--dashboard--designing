@@ -1,10 +1,13 @@
 import asyncio
 import argparse
+import json
 import os
 import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from urllib import error as urlerror
+from urllib import request as urlrequest
 import numpy as np
 from aiocoap import resource, Message, Context
 from aiocoap.numbers.codes import CHANGED, BAD_REQUEST
@@ -48,6 +51,14 @@ VALID_MODES = {"ppe", "scaffold", "count_workers"}
 
 SAFETY_MODE = "scaffold"
 RULE_CFG = RuleConfig()
+ALERT_URL = ""
+ALERT_API_KEY = ""
+ALERT_RECIPIENT = ""
+ALERT_MANAGER_NAME = ""
+ALERT_LOCATION = ""
+ALERT_CAMERA_STREAM = ""
+ALERT_LANGUAGE = "en"
+ALERT_INTERVAL_SEC = 180.0
 
 # Written by stream(); dashboard tails this file (stdout piped from GUI is unreliable on Windows).
 EVENTS_LOG_PATH = ""
@@ -67,6 +78,41 @@ def _emit_event_line(line: str) -> None:
             f.flush()
     except OSError:
         pass
+
+
+def _build_alert_payload(violation: str) -> dict:
+    return {
+        "recipient": ALERT_RECIPIENT,
+        "managerName": ALERT_MANAGER_NAME,
+        "date": datetime.now().strftime("%d %b %Y %H:%M:%S"),
+        "location": ALERT_LOCATION,
+        "violation": violation,
+        "cameraStream": ALERT_CAMERA_STREAM,
+    }
+
+
+def _send_alert(payload: dict) -> tuple[bool, str]:
+    if not ALERT_URL or not ALERT_API_KEY:
+        return False, "alert_disabled_missing_url_or_api_key"
+    body = json.dumps(payload).encode("utf-8")
+    req = urlrequest.Request(
+        ALERT_URL,
+        data=body,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "x-api-key": ALERT_API_KEY,
+        },
+    )
+    try:
+        with urlrequest.urlopen(req, timeout=10) as resp:
+            txt = resp.read(256).decode("utf-8", errors="replace").strip()
+            return True, f"http={resp.status} body={txt[:180]}"
+    except urlerror.HTTPError as e:
+        detail = e.read(256).decode("utf-8", errors="replace").strip()
+        return False, f"http_error={e.code} body={detail[:180]}"
+    except (urlerror.URLError, TimeoutError, OSError) as e:
+        return False, f"request_error={e}"
 
 
 def _load_runtime_mode_from_file() -> bool:
@@ -156,6 +202,8 @@ def _draw_raw_detections(frame, anno: np.ndarray):
 
 def _parse_runtime_config():
     global SAFETY_MODE, EVENTS_LOG_PATH, MODE_STATE_PATH
+    global ALERT_URL, ALERT_API_KEY, ALERT_RECIPIENT, ALERT_MANAGER_NAME
+    global ALERT_LOCATION, ALERT_CAMERA_STREAM, ALERT_LANGUAGE, ALERT_INTERVAL_SEC
     _default_events = Path(__file__).resolve().parent / "safety_dashboard_events.log"
     _default_mode_state = Path(__file__).resolve().parent / "safety_mode_state.txt"
     parser = argparse.ArgumentParser(description="CoAP + RTSP safety-rule server")
@@ -181,6 +229,47 @@ def _parse_runtime_config():
         default=str(_default_mode_state),
         help="UTF-8 file polled at runtime for mode value (ppe/scaffold/count_workers).",
     )
+    parser.add_argument(
+        "--alert-url",
+        default=os.environ.get("SAFETY_ALERT_URL", "").strip(),
+        help="Alert gateway URL (example: .../api/v1/safety-alerts/en).",
+    )
+    parser.add_argument(
+        "--alert-api-key",
+        default=os.environ.get("SAFETY_ALERT_API_KEY", "").strip(),
+        help="API key for alert gateway x-api-key header.",
+    )
+    parser.add_argument(
+        "--alert-recipient",
+        default=os.environ.get("SAFETY_ALERT_RECIPIENT", "").strip(),
+        help="Alert recipient phone number.",
+    )
+    parser.add_argument(
+        "--alert-manager-name",
+        default=os.environ.get("SAFETY_ALERT_MANAGER_NAME", "").strip(),
+        help="Manager name field in payload.",
+    )
+    parser.add_argument(
+        "--alert-location",
+        default=os.environ.get("SAFETY_ALERT_LOCATION", ALERT_LOCATION).strip(),
+        help="Location field in payload.",
+    )
+    parser.add_argument(
+        "--alert-camera-stream",
+        default=os.environ.get("SAFETY_ALERT_CAMERA_STREAM", ALERT_CAMERA_STREAM).strip(),
+        help="Camera stream label field in payload.",
+    )
+    parser.add_argument(
+        "--alert-language",
+        default=os.environ.get("SAFETY_ALERT_LANGUAGE", "en").strip().lower(),
+        help="Language segment used for endpoint convention tracking (e.g., en).",
+    )
+    parser.add_argument(
+        "--alert-interval-sec",
+        type=float,
+        default=float(os.environ.get("SAFETY_ALERT_INTERVAL_SEC", "180")),
+        help="Minimum seconds between unsafe alerts while unsafe persists.",
+    )
     args = parser.parse_args()
 
     env_mode = os.environ.get("SAFETY_MODE", "").strip().lower()
@@ -195,6 +284,14 @@ def _parse_runtime_config():
         RULE_CFG.max_workers = args.max_workers
     EVENTS_LOG_PATH = os.path.abspath(args.events_log) if args.events_log else ""
     MODE_STATE_PATH = os.path.abspath(args.mode_file) if args.mode_file else ""
+    ALERT_URL = args.alert_url
+    ALERT_API_KEY = args.alert_api_key
+    ALERT_RECIPIENT = args.alert_recipient
+    ALERT_MANAGER_NAME = args.alert_manager_name
+    ALERT_LOCATION = args.alert_location or ALERT_LOCATION
+    ALERT_CAMERA_STREAM = args.alert_camera_stream or ALERT_CAMERA_STREAM
+    ALERT_LANGUAGE = args.alert_language or "en"
+    ALERT_INTERVAL_SEC = max(1.0, float(args.alert_interval_sec))
     if MODE_STATE_PATH:
         try:
             Path(MODE_STATE_PATH).write_text(SAFETY_MODE + "\n", encoding="utf-8")
@@ -316,6 +413,7 @@ def stream():
     MODE_POLL_INTERVAL_SEC = 0.5
     last_event_log_ts = -EVENT_LOG_INTERVAL_SEC
     last_mode_poll_ts = -MODE_POLL_INTERVAL_SEC
+    last_alert_sent_ts = -ALERT_INTERVAL_SEC
     while ret:
         display_frame = frm.copy()
         now = time.monotonic()
@@ -353,6 +451,24 @@ def stream():
                 _emit_event_line(
                     f"[EVENT] {ts} | mode={SAFETY_MODE} | outcome={status_text} | {details}"
                 )
+                if status_text == "unsafe":
+                    if now - last_alert_sent_ts >= ALERT_INTERVAL_SEC:
+                        payload = _build_alert_payload(details)
+                        ok, note = _send_alert(payload)
+                        if ok:
+                            _emit_event_line(
+                                f"[ALERT] {ts} | mode={SAFETY_MODE} | sent | {note}"
+                            )
+                            last_alert_sent_ts = now
+                        else:
+                            _emit_event_line(
+                                f"[ALERT] {ts} | mode={SAFETY_MODE} | failed | {note}"
+                            )
+                    else:
+                        remaining = int(ALERT_INTERVAL_SEC - (now - last_alert_sent_ts))
+                        _emit_event_line(
+                            f"[ALERT] {ts} | mode={SAFETY_MODE} | cooldown | remaining={max(0, remaining)}s"
+                        )
             last_event_log_ts = now
         # Resize frame to fit window
         h, w = display_frame.shape[:2]

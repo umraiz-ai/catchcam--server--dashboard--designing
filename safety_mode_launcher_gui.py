@@ -64,7 +64,7 @@ def _poll_events_file():
                 event_log_file_offset = f.tell()
             for raw in chunk.splitlines():
                 line = raw.strip()
-                if "[EVENT]" in line:
+                if "[EVENT]" in line or "[ALERT]" in line:
                     _append_log(line)
         except OSError:
             pass

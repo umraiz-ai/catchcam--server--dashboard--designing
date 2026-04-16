@@ -8,9 +8,10 @@ This project is a local Windows safety-monitoring app that:
 2. Displays an RTSP stream with overlays.
 3. Applies rule-based safety classification (`ppe`, `scaffold`, `count_workers`) from `safety_rules.py`.
 4. Shows safety outcomes (`safe/unsafe` + reasons) in a GUI dashboard with event logs.
+5. Optionally POSTs JSON alerts to an external safety gateway when outcomes are **unsafe**, with a configurable minimum interval between successful sends.
 
 The current design separates responsibilities:
-- `server_dec_4_rcvd_I_sent.py` = backend runtime (CoAP + RTSP + rules + event emission)
+- `server_dec_4_rcvd_I_sent.py` = backend runtime (CoAP + RTSP + rules + `[EVENT]` / `[ALERT]` emission + optional HTTP alert POST)
 - `safety_mode_launcher_gui.py` = desktop dashboard/launcher (mode selection, start/stop, embedded RTSP, events panel)
 - `safety_rules.py` = pure rules engine
 
@@ -43,14 +44,19 @@ The current design separates responsibilities:
   - Parses bbox payload format.
   - Runs safety rules.
   - Draws overlays on RTSP frames.
-  - Emits event lines to stdout and to `safety_dashboard_events.log`.
+  - Emits `[EVENT]` lines to stdout and to `safety_dashboard_events.log`.
+  - When configured (`SAFETY_ALERT_URL` + `SAFETY_ALERT_API_KEY` and recipient/manager), POSTs unsafe alerts and logs `[ALERT]` lines (`sent`, `failed`, or `cooldown`).
+  - Polls `safety_mode_state.txt` (see `--mode-file`) ~every 0.5s for live mode switches.
+
+- `safety_mode_state.txt`
+  - UTF-8 file in the project directory: initial mode is written at server startup; external tools or future UI may update it with `ppe`, `scaffold`, or `count_workers` to switch mode without restarting.
 
 - `safety_mode_launcher_gui.py`
   - Dashboard app.
   - Selects safety mode.
   - Starts/stops backend process in `npu_cam`.
   - Docks RTSP window into GUI panel.
-  - Tails `safety_dashboard_events.log` and shows `[EVENT]` lines in the Events section.
+  - Tails `safety_dashboard_events.log` and shows lines containing `[EVENT]` or `[ALERT]` in the Events section.
 
 - `safety_rules.py`
   - Rules engine with three modes:
@@ -65,13 +71,13 @@ The current design separates responsibilities:
   - Expected lines include timestamp, mode, outcome, and details.
 
 - `README.md`
-  - Local run notes (very minimal, contains older operational notes).
+  - Run instructions, alert env vars, PowerShell examples, payload shape.
 
 - `server_sep_10.py`
   - Older/alternate script used earlier in project history.
 
 - `dashboard.html`
-  - Separate reference dashboard from another project (not currently used in runtime).
+  - Standalone HTML reference (not wired into the Tk launcher runtime).
 
 
 ## 4) Detection and data contracts
@@ -113,13 +119,23 @@ Rules use the ordered `CLASSES` list derived from this mapping.
 
 ## A) Backend: `server_dec_4_rcvd_I_sent.py`
 
-### ` _parse_runtime_config()`
+### `_parse_runtime_config()`
 - CLI args:
   - `--mode` in `{ppe, scaffold, count_workers}`
   - `--max-workers` (optional; used by count mode)
   - `--events-log` path (default: project-local `safety_dashboard_events.log`)
+  - `--mode-file` path (default: project-local `safety_mode_state.txt`); startup writes current mode; stream loop polls for changes.
+  - Alert-related: `--alert-url`, `--alert-api-key`, `--alert-recipient`, `--alert-manager-name`, `--alert-location`, `--alert-camera-stream`, `--alert-language`, `--alert-interval-sec` (see `SAFETY_ALERT_*` env vars in `README.md`).
 - Supports env override with `SAFETY_MODE`.
-- Writes resolved events log path to global `EVENTS_LOG_PATH`.
+- Writes resolved events log path to global `EVENTS_LOG_PATH` and mode-state path to `MODE_STATE_PATH`.
+
+### Alert pipeline (`_build_alert_payload`, `_send_alert`)
+- If `ALERT_URL` or `ALERT_API_KEY` is missing, `_send_alert` is a no-op (`alert_disabled_missing_url_or_api_key`).
+- Payload: `recipient`, `managerName`, `date`, `location`, `violation` (event details string), `cameraStream`; POST with JSON + `x-api-key`.
+- On each `[EVENT]` emission path when `outcome=unsafe`, the stream loop checks `ALERT_INTERVAL_SEC` against `last_alert_sent_ts`: sends if cooldown elapsed; on success logs `[ALERT] ... sent` and updates timestamp; on failure logs `failed` without advancing cooldown; if still in cooldown logs `cooldown | remaining=...s`.
+
+### `_load_runtime_mode_from_file()`
+- Reads `--mode-file` / `MODE_STATE_PATH`; if content is a valid mode and differs from `SAFETY_MODE`, updates mode and prints `[SERVER] runtime mode switched to: ...`.
 
 ### `_try_parse_bbox(data)`
 - Validates payload minimum length and expected byte count.
@@ -144,6 +160,7 @@ Rules use the ordered `CLASSES` list derived from this mapping.
   - Every 7 seconds, emits an event if:
     - `len(dets) > 0`, and
     - last CoAP timestamp is recent (`<= COAP_RECENT_FOR_LOG_SEC`).
+  - When that event is emitted and outcome is **unsafe**, may append `[ALERT]` lines and POST to the gateway per cooldown rules above.
 - Event format:
   - `[EVENT] YYYY-MM-DD HH:MM:SS | mode=<mode> | outcome=<safe|unsafe> | <details>`
 - `_emit_event_line(...)` writes to both stdout and events log file.
@@ -178,7 +195,7 @@ Rules use the ordered `CLASSES` list derived from this mapping.
 ### Events display path
 - Dashboard does **not trust subprocess stdout** for events (Windows reliability issue).
 - `_poll_events_file()` tails `safety_dashboard_events.log` every 300ms.
-- Appends lines containing `[EVENT]` to events text widget.
+- Appends lines containing `[EVENT]` **or** `[ALERT]` to events text widget.
 - `_pump_logs()` still drains stdout queue to avoid pipe pressure but no longer used for event source.
 
 ### Current dashboard layout
@@ -186,8 +203,8 @@ Rules use the ordered `CLASSES` list derived from this mapping.
 - Middle: fixed-size embedded RTSP viewport (`800x600`).
 - Bottom: `Events log` labeled section with large dark text area and scrollbar.
 - Window defaults:
-  - Geometry `1500x980`
-  - Minimum `1280x860`
+  - Geometry `900x980`
+  - Minimum `860x860`
 
 
 ## 6) Safety rules summary (`safety_rules.py`)
@@ -258,6 +275,10 @@ Environment variables supported by backend stream loop:
 - `COAP_SILENCE_CLEAR_SEC` (default `15`)
 - `COAP_RECENT_FOR_LOG_SEC` (default `15`)
 
+Alert gateway (optional; see `README.md` for full list):
+- `SAFETY_ALERT_URL`, `SAFETY_ALERT_API_KEY`, `SAFETY_ALERT_RECIPIENT`, `SAFETY_ALERT_MANAGER_NAME`
+- `SAFETY_ALERT_LOCATION`, `SAFETY_ALERT_CAMERA_STREAM`, `SAFETY_ALERT_INTERVAL_SEC`, `SAFETY_ALERT_LANGUAGE`
+
 Example (PowerShell before launch):
 - `$env:COAP_SILENCE_CLEAR_SEC = "20"`
 - `$env:COAP_RECENT_FOR_LOG_SEC = "20"`
@@ -273,6 +294,8 @@ Example (PowerShell before launch):
   - Optional:
     - `--max-workers <n>`
     - `--events-log <path>`
+    - `--mode-file <path>`
+    - `--alert-url`, `--alert-api-key`, `--alert-recipient`, `--alert-manager-name`, and other `--alert-*` flags (or equivalent `SAFETY_ALERT_*` env vars)
 
 
 ## 11) Notes for future refactor

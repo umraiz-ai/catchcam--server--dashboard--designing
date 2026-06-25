@@ -1,0 +1,824 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CONTIL — Edge AI Safety Monitor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&family=DM+Mono:wght@400;500&family=Noto+Sans+KR:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg:           #F4F5F7;
+  --surface:      #FFFFFF;
+  --surface-2:    #F8F9FA;
+  --border:       #E2E4E9;
+  --border-mid:   #CDD0D8;
+  --text-primary: #1A1D23;
+  --text-mid:     #5A6070;
+  --text-dim:     #9299A8;
+  --accent:       #2563EB;
+  --accent-light: #EEF3FD;
+  --accent-mid:   #93B4F5;
+  --ok:           #16A34A;
+  --ok-light:     #DCFCE7;
+  --ok-text:      #14532D;
+  --warn:         #D97706;
+  --warn-light:   #FEF3C7;
+  --danger:       #DC2626;
+  --danger-light: #FEE2E2;
+  --danger-text:  #7F1D1D;
+  --shadow:       0 2px 8px rgba(0,0,0,0.06);
+  --font:         'DM Sans', 'Noto Sans KR', sans-serif;
+  --mono:         'DM Mono', monospace;
+  --radius:       8px;
+  --radius-sm:    5px;
+}
+
+[data-theme="dark"] {
+  --bg:           #0F1117;
+  --surface:      #1A1D26;
+  --surface-2:    #20243A;
+  --border:       #2A2E42;
+  --border-mid:   #3A3F58;
+  --text-primary: #E2E5F0;
+  --text-mid:     #8890AA;
+  --text-dim:     #525870;
+  --accent:       #4A7CF5;
+  --accent-light: #162040;
+  --accent-mid:   #2A4880;
+  --ok:           #22C55E;
+  --ok-light:     #0B2218;
+  --ok-text:      #86EFAC;
+  --warn:         #F59E0B;
+  --warn-light:   #271A06;
+  --danger:       #F87171;
+  --danger-light: #250E0E;
+  --danger-text:  #FCA5A5;
+  --shadow:       0 4px 16px rgba(0,0,0,0.4);
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  background: var(--bg); color: var(--text-primary); font-family: var(--font);
+  min-height: 100vh; font-size: 14px; line-height: 1.5;
+  transition: background 0.3s, color 0.3s;
+}
+.shell { max-width: 1460px; margin: 0 auto; padding: 16px 20px 28px; }
+
+/* ── TOPBAR ── */
+.topbar {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 18px; padding: 0 16px;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); height: 52px;
+  transition: background 0.3s, border-color 0.3s;
+  animation: slide-down 0.35s both;
+}
+@keyframes slide-down { from { opacity:0; transform:translateY(-8px); } to { opacity:1; transform:translateY(0); } }
+.topbar-left { display:flex; align-items:center; gap:12px; min-width:0; }
+.brand { display:flex; align-items:center; gap:9px; flex-shrink:0; }
+.brand-icon {
+  width:28px; height:28px; background:var(--accent); border-radius:6px;
+  display:flex; align-items:center; justify-content:center; flex-shrink:0;
+  transition: background 0.3s;
+}
+.brand-icon svg { width:14px; height:14px; fill:none; stroke:#fff; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.brand-name { font-size:15px; font-weight:600; letter-spacing:0.02em; color:var(--text-primary); white-space:nowrap; }
+.brand-ver { font-family:var(--mono); font-size:10px; color:var(--text-dim); margin-top:1px; }
+.topbar-divider { width:1px; height:24px; background:var(--border); flex-shrink:0; }
+.ticker-wrap { overflow:hidden; max-width:380px; min-width:0; }
+.ticker-inner { display:inline-block; white-space:nowrap; font-family:var(--mono); font-size:10px; color:var(--text-dim); animation:ticker 32s linear infinite; letter-spacing:0.04em; }
+@keyframes ticker { from { transform:translateX(100%); } to { transform:translateX(-100%); } }
+.topbar-right { display:flex; align-items:center; gap:6px; flex-shrink:0; }
+
+.badge {
+  display:flex; align-items:center; gap:5px; padding:4px 10px;
+  border-radius:20px; font-family:var(--mono); font-size:10px; font-weight:500;
+  border:1px solid transparent; letter-spacing:0.04em; white-space:nowrap;
+}
+.badge.online  { background:var(--ok-light);     border-color:rgba(34,197,94,0.3);  color:var(--ok-text); }
+.badge.offline { background:var(--danger-light);  border-color:rgba(248,113,113,0.3); color:var(--danger-text); }
+.badge.fps     { background:var(--accent-light);  border-color:var(--accent-mid);    color:var(--accent); }
+.dot { width:6px; height:6px; border-radius:50%; flex-shrink:0; }
+.badge.online  .dot { background:var(--ok);     animation:pulse 2s ease-in-out infinite; }
+.badge.offline .dot { background:var(--danger); }
+.badge.fps     .dot { background:var(--accent); }
+@keyframes pulse { 0%,100%{opacity:1}50%{opacity:0.3} }
+
+.icon-btn {
+  display:flex; align-items:center; justify-content:center;
+  height:32px; padding:0 10px; min-width:32px;
+  border-radius:var(--radius-sm); border:1px solid var(--border);
+  background:var(--surface-2); color:var(--text-mid);
+  cursor:pointer; font-size:13px; font-family:var(--font); font-weight:600;
+  letter-spacing:0.03em; transition:all 0.15s; user-select:none; white-space:nowrap;
+}
+.icon-btn:hover { border-color:var(--border-mid); color:var(--text-primary); background:var(--surface); }
+
+/* ── STAT RAIL ── */
+.stat-rail { display:grid; grid-template-columns:repeat(6,1fr); gap:10px; margin-bottom:18px; }
+@media(max-width:960px){ .stat-rail{ grid-template-columns:repeat(3,1fr); } }
+.stat-block {
+  background:var(--surface); border:1px solid var(--border); border-radius:var(--radius);
+  padding:14px 16px; position:relative; overflow:hidden;
+  transition:border-color 0.18s, box-shadow 0.18s, background 0.3s;
+  animation:fade-up 0.4s ease both; cursor:default;
+}
+.stat-block:nth-child(1){animation-delay:.04s}.stat-block:nth-child(2){animation-delay:.08s}
+.stat-block:nth-child(3){animation-delay:.12s}.stat-block:nth-child(4){animation-delay:.16s}
+.stat-block:nth-child(5){animation-delay:.20s}.stat-block:nth-child(6){animation-delay:.24s}
+@keyframes fade-up { from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)} }
+.stat-block:hover { border-color:var(--border-mid); box-shadow:var(--shadow); }
+.stat-lbl  { font-size:10px; font-weight:500; letter-spacing:0.07em; text-transform:uppercase; color:var(--text-dim); margin-bottom:6px; }
+.stat-num  { font-size:26px; font-weight:600; line-height:1; color:var(--text-primary); font-variant-numeric:tabular-nums; transition:color 0.3s; }
+.stat-num.ok{color:var(--ok)}.stat-num.warn{color:var(--warn)}.stat-num.danger{color:var(--danger)}
+.stat-unit { font-family:var(--mono); font-size:9px; color:var(--text-dim); letter-spacing:0.05em; margin-top:3px; text-transform:uppercase; }
+.stat-spark { position:absolute; bottom:0; right:0; opacity:.22; pointer-events:none; }
+
+/* ── LAYOUT ── */
+.main-grid { display:grid; grid-template-columns:1fr 300px; gap:14px; }
+@media(max-width:960px){ .main-grid{ grid-template-columns:1fr; } }
+.video-wrap { display:flex; flex-direction:column; gap:12px; }
+.sidebar    { display:flex; flex-direction:column; gap:12px; }
+
+.card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); overflow:hidden; transition:background 0.3s, border-color 0.3s; }
+.card-head { display:flex; align-items:center; justify-content:space-between; padding:10px 16px; border-bottom:1px solid var(--border); }
+.card-title { font-size:11px; font-weight:600; letter-spacing:0.06em; text-transform:uppercase; color:var(--text-mid); }
+
+.sel-wrap { display:flex; align-items:center; gap:7px; }
+.sel-wrap label { font-size:10px; font-weight:500; color:var(--text-dim); text-transform:uppercase; letter-spacing:0.06em; }
+select {
+  background:var(--surface-2); color:var(--text-primary); border:1px solid var(--border);
+  padding:4px 24px 4px 8px; border-radius:var(--radius-sm); font-family:var(--font); font-size:12px;
+  appearance:none; cursor:pointer;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%239299A8'/%3E%3C/svg%3E");
+  background-repeat:no-repeat; background-position:right 7px center;
+  transition:border-color 0.18s, background 0.3s;
+}
+select:focus { outline:none; border-color:var(--accent); }
+
+/* ── VIDEO ── */
+.video-viewport { position:relative; width:100%; aspect-ratio:16/9; background:#080B12; overflow:hidden; }
+#live-video { width:100%; height:100%; object-fit:contain; display:block; }
+.video-viewport::after {
+  content:''; position:absolute; inset:0;
+  background:repeating-linear-gradient(0deg,transparent,transparent 3px,rgba(0,0,0,0.03) 3px,rgba(0,0,0,0.03) 4px);
+  pointer-events:none; z-index:3;
+}
+.corner { position:absolute; width:14px; height:14px; z-index:4; }
+.corner.tl { top:12px;    left:12px;  border-top:1.5px    solid rgba(255,255,255,0.22); border-left:1.5px   solid rgba(255,255,255,0.22); }
+.corner.tr { top:12px;    right:12px; border-top:1.5px    solid rgba(255,255,255,0.22); border-right:1.5px  solid rgba(255,255,255,0.22); }
+.corner.bl { bottom:12px; left:12px;  border-bottom:1.5px solid rgba(255,255,255,0.22); border-left:1.5px   solid rgba(255,255,255,0.22); }
+.corner.br { bottom:12px; right:12px; border-bottom:1.5px solid rgba(255,255,255,0.22); border-right:1.5px  solid rgba(255,255,255,0.22); }
+.hud-tl { position:absolute; top:14px; left:14px; z-index:5; display:flex; flex-direction:column; gap:4px; }
+.hud-badge {
+  display:flex; align-items:center; gap:5px;
+  background:rgba(6,8,15,0.78); border:1px solid rgba(255,255,255,0.1);
+  padding:3px 8px; border-radius:4px;
+  font-family:var(--mono); font-size:9px; font-weight:500; letter-spacing:0.06em; color:rgba(255,255,255,0.6);
+}
+.hud-badge.rec { color:#FF8080; border-color:rgba(255,100,100,0.3); }
+.hud-badge.rec.hidden { display:none; }
+.rec-dot { width:5px; height:5px; border-radius:50%; background:#FF6060; animation:blink 1.2s ease-in-out infinite; }
+@keyframes blink { 0%,100%{opacity:1}50%{opacity:0.1} }
+.video-overlay {
+  position:absolute; inset:0; z-index:6;
+  display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px;
+  background:rgba(6,8,15,0.93);
+}
+.video-overlay.hidden { display:none; }
+.overlay-icon {
+  width:46px; height:46px; border:1.5px solid rgba(255,255,255,0.14); border-radius:50%;
+  display:flex; align-items:center; justify-content:center; font-size:18px; position:relative;
+}
+.overlay-icon::before {
+  content:''; position:absolute; inset:-8px;
+  border:1px dashed rgba(255,255,255,0.09); border-radius:50%;
+  animation:spin 9s linear infinite;
+}
+@keyframes spin { to{transform:rotate(360deg)} }
+.overlay-text { font-size:11px; font-weight:500; letter-spacing:0.12em; color:rgba(255,255,255,0.28); text-transform:uppercase; }
+
+.video-meta { display:grid; grid-template-columns:repeat(4,1fr); border-top:1px solid var(--border); }
+.vm-cell { padding:9px 14px; border-right:1px solid var(--border); }
+.vm-cell:last-child { border-right:none; }
+.vm-key { font-size:9px; font-weight:500; letter-spacing:0.08em; text-transform:uppercase; color:var(--text-dim); margin-bottom:3px; }
+.vm-val { font-family:var(--mono); font-size:12px; font-weight:500; color:var(--text-primary); }
+
+/* ── CHARTS ── */
+.chart-row { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.chart-card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); overflow:hidden; transition:background 0.3s, border-color 0.3s; }
+.chart-head { padding:9px 14px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; }
+.chart-title { font-size:10px; font-weight:600; letter-spacing:0.07em; text-transform:uppercase; color:var(--text-dim); }
+.chart-val   { font-size:15px; font-weight:600; color:var(--text-primary); font-variant-numeric:tabular-nums; }
+.chart-body  { padding:10px 12px 8px; }
+canvas.sparkline { display:block; width:100%; }
+
+/* ── DEVICE LIST ── */
+.device-list { padding:8px; display:flex; flex-direction:column; gap:3px; }
+.device-row {
+  display:flex; align-items:center; gap:8px; padding:8px 10px;
+  border:1px solid var(--border); border-radius:var(--radius-sm);
+  cursor:pointer; font-size:12px; font-weight:500; transition:all 0.15s;
+  background:var(--surface); color:var(--text-mid);
+}
+.device-row:hover  { border-color:var(--border-mid); background:var(--surface-2); color:var(--text-primary); }
+.device-row.active { border-color:var(--accent-mid); background:var(--accent-light); color:var(--accent); }
+.d-led { width:6px; height:6px; border-radius:50%; background:var(--ok); box-shadow:0 0 4px var(--ok); flex-shrink:0; }
+.d-name { flex:1; }
+.d-arr  { font-size:9px; color:var(--text-dim); }
+.device-row.active .d-arr { color:var(--accent); }
+.no-devices { padding:18px; text-align:center; font-size:11px; color:var(--text-dim); }
+
+/* ── GAUGE ── */
+.gauge-wrap  { padding:14px 16px; display:flex; align-items:center; gap:16px; }
+.gauge-bg    { stroke:#EEF0F4; transition:stroke 0.3s; }
+[data-theme="dark"] .gauge-bg { stroke:#2A2E42; }
+.gauge-info  { flex:1; }
+.gauge-label { font-size:10px; font-weight:500; letter-spacing:0.08em; text-transform:uppercase; color:var(--text-dim); margin-bottom:4px; }
+.gauge-big   { font-size:28px; font-weight:600; color:var(--text-primary); line-height:1; }
+.gauge-sub   { font-size:11px; color:var(--text-dim); margin-top:2px; }
+
+/* ── LATENCY ── */
+.lat-section { padding:12px 14px; display:flex; flex-direction:column; gap:11px; }
+.lat-top  { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:5px; }
+.lat-name { font-size:11px; font-weight:500; color:var(--text-mid); }
+.lat-ms   { font-size:13px; font-weight:600; color:var(--text-primary); font-variant-numeric:tabular-nums; }
+.lat-track { height:4px; background:var(--border); border-radius:2px; overflow:hidden; }
+.lat-fill  { height:100%; border-radius:2px; background:var(--accent); transition:width 0.4s ease, background 0.3s; }
+.lat-fill.med{background:var(--warn)}.lat-fill.hi{background:var(--danger)}
+
+/* ── CONTROLS ── */
+.ctrl-grid { padding:10px; display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+.btn {
+  display:flex; align-items:center; justify-content:center; gap:5px;
+  padding:8px 10px; border:1px solid var(--border); border-radius:var(--radius-sm);
+  background:var(--surface-2); color:var(--text-mid);
+  cursor:pointer; font-family:var(--font); font-size:12px; font-weight:500; transition:all 0.15s;
+}
+.btn:hover  { border-color:var(--border-mid); color:var(--text-primary); background:var(--surface); }
+.btn:active { transform:scale(0.98); }
+.btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; grid-column:span 2; font-weight:600; }
+.btn.primary:hover { opacity:0.88; }
+
+/* ── LOG ── */
+.log-scroll { max-height:180px; overflow-y:auto; scrollbar-width:thin; scrollbar-color:var(--border) transparent; }
+.warn-panel { padding:6px 8px; display:flex; flex-direction:column; gap:2px; }
+.warn-item {
+  display:flex; align-items:flex-start; gap:8px; padding:6px 9px;
+  border-radius:0 var(--radius-sm) var(--radius-sm) 0;
+  font-family:var(--mono); font-size:10px; animation:flash-in 0.2s ease both;
+}
+@keyframes flash-in { from{opacity:0;transform:translateX(-3px)}to{opacity:1;transform:translateX(0)} }
+.warn-item.info    { background:var(--accent-light); border-left:2px solid var(--accent-mid); color:var(--text-mid); }
+.warn-item.warning { background:var(--warn-light);   border-left:2px solid var(--warn);       color:var(--warn); }
+.warn-item.error   { background:var(--danger-light); border-left:2px solid var(--danger);     color:var(--danger-text); }
+.warn-item.ok      { background:var(--ok-light);     border-left:2px solid var(--ok);         color:var(--ok-text); }
+.wi-time { flex-shrink:0; opacity:0.5; }
+.wi-msg  { line-height:1.5; }
+.no-warn   { padding:18px; text-align:center; font-size:11px; color:var(--text-dim); }
+.meta-text { font-family:var(--mono); font-size:10px; color:var(--text-dim); }
+
+/* ── KOREAN FONT OVERRIDES ── */
+[data-lang="ko"] { font-family:'Noto Sans KR',sans-serif; }
+[data-lang="ko"] .stat-lbl,[data-lang="ko"] .card-title,[data-lang="ko"] .vm-key,
+[data-lang="ko"] .chart-title,[data-lang="ko"] .gauge-label,[data-lang="ko"] .stat-unit,
+[data-lang="ko"] .overlay-text {
+  text-transform:none; letter-spacing:0 !important; font-family:'Noto Sans KR',sans-serif;
+}
+[data-lang="ko"] .btn,[data-lang="ko"] .lat-name,[data-lang="ko"] .gauge-sub,
+[data-lang="ko"] .no-devices,[data-lang="ko"] .no-warn {
+  font-family:'Noto Sans KR',sans-serif; letter-spacing:0;
+}
+</style>
+</head>
+<body>
+<div class="shell">
+
+  <!-- TOPBAR -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <div class="brand-icon">
+          <svg viewBox="0 0 16 16"><path d="M8 1L1 4v4c0 4 3 6.5 7 7.5 4-1 7-3.5 7-7.5V4L8 1z"/></svg>
+        </div>
+        <div>
+          <div class="brand-name" id="brand-name">CONTIL</div>
+          <div class="brand-ver"  id="brand-ver">Edge AI Safety Monitor</div>
+        </div>
+      </div>
+      <div class="topbar-divider"></div>
+      <div class="ticker-wrap">
+        <span class="ticker-inner" id="ticker-text"></span>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <div class="badge fps" id="fps-chip"><span class="dot"></span><span>-- FPS</span></div>
+      <div class="badge offline" id="ws-chip"><span class="dot"></span><span id="ws-label">Offline</span></div>
+      <button class="icon-btn" id="lang-btn"  onclick="toggleLang()"  title="언어 변경 / Change language">한국어</button>
+      <button class="icon-btn" id="theme-btn" onclick="toggleTheme()" title="Toggle theme">🌙</button>
+    </div>
+  </header>
+
+  <!-- STAT RAIL -->
+  <div class="stat-rail">
+    <div class="stat-block">
+      <div class="stat-lbl"  data-i18n="stat.devices">Devices</div>
+      <div class="stat-num"  id="stat-devices">0</div>
+      <div class="stat-unit" data-i18n="stat.cameras">Cameras online</div>
+      <canvas class="stat-spark" id="spark-dev" width="52" height="22"></canvas>
+    </div>
+    <div class="stat-block">
+      <div class="stat-lbl"  data-i18n="stat.edgefps">Edge FPS</div>
+      <div class="stat-num"  id="stat-edge-fps">0</div>
+      <div class="stat-unit" data-i18n="stat.fps">Frames / sec</div>
+      <canvas class="stat-spark" id="spark-efps" width="52" height="22"></canvas>
+    </div>
+    <div class="stat-block">
+      <div class="stat-lbl"  data-i18n="stat.renderfps">Render FPS</div>
+      <div class="stat-num"  id="stat-render-fps">0</div>
+      <div class="stat-unit" data-i18n="stat.display">Display rate</div>
+      <canvas class="stat-spark" id="spark-rfps" width="52" height="22"></canvas>
+    </div>
+    <div class="stat-block">
+      <div class="stat-lbl"  data-i18n="stat.inference">Inference</div>
+      <div class="stat-num"  id="stat-inference">--</div>
+      <div class="stat-unit" data-i18n="stat.ms">Milliseconds</div>
+      <canvas class="stat-spark" id="spark-inf" width="52" height="22"></canvas>
+    </div>
+    <div class="stat-block">
+      <div class="stat-lbl"  data-i18n="stat.sendms">Send ms</div>
+      <div class="stat-num"  id="stat-latency">--</div>
+      <div class="stat-unit" data-i18n="stat.network">Network</div>
+      <canvas class="stat-spark" id="spark-lat" width="52" height="22"></canvas>
+    </div>
+    <div class="stat-block">
+      <div class="stat-lbl"  data-i18n="stat.detections">Detections</div>
+      <div class="stat-num"  id="stat-detections">0</div>
+      <div class="stat-unit" data-i18n="stat.frame">Current frame</div>
+      <canvas class="stat-spark" id="spark-det" width="52" height="22"></canvas>
+    </div>
+  </div>
+
+  <!-- MAIN GRID -->
+  <div class="main-grid">
+    <div class="video-wrap">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title" data-i18n="section.livefeed">Live Feed</span>
+          <div class="sel-wrap">
+            <label data-i18n="label.unit">Unit</label>
+            <select id="device-select"><option value="">— Select —</option></select>
+          </div>
+        </div>
+        <div class="video-viewport">
+          <img id="live-video" src="" alt="">
+          <div class="corner tl"></div><div class="corner tr"></div>
+          <div class="corner bl"></div><div class="corner br"></div>
+          <div class="hud-tl">
+            <div class="hud-badge rec hidden" id="rec-badge"><span class="rec-dot"></span> REC</div>
+            <div class="hud-badge" id="hud-frame">Frame —</div>
+          </div>
+          <div class="video-overlay" id="video-overlay">
+            <div class="overlay-icon">📡</div>
+            <div class="overlay-text" data-i18n="overlay.awaiting">Awaiting Signal</div>
+          </div>
+        </div>
+        <div class="video-meta">
+          <div class="vm-cell"><div class="vm-key" data-i18n="meta.frame">Frame</div><div class="vm-val" id="info-frame">—</div></div>
+          <div class="vm-cell"><div class="vm-key" data-i18n="meta.resolution">Resolution</div><div class="vm-val" id="info-resolution">—</div></div>
+          <div class="vm-cell"><div class="vm-key" data-i18n="meta.quality">Quality</div><div class="vm-val" id="info-quality">—</div></div>
+          <div class="vm-cell"><div class="vm-key" data-i18n="meta.model">Model</div><div class="vm-val" id="info-model">—</div></div>
+        </div>
+      </div>
+      <div class="chart-row">
+        <div class="chart-card">
+          <div class="chart-head">
+            <span class="chart-title" data-i18n="chart.inference">Inference Time</span>
+            <span class="chart-val" id="cv-inf">— ms</span>
+          </div>
+          <div class="chart-body"><canvas class="sparkline" id="chart-inf" height="52"></canvas></div>
+        </div>
+        <div class="chart-card">
+          <div class="chart-head">
+            <span class="chart-title" data-i18n="chart.fps">Render FPS</span>
+            <span class="chart-val" id="cv-fps">—</span>
+          </div>
+          <div class="chart-body"><canvas class="sparkline" id="chart-fps" height="52"></canvas></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="sidebar">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title" data-i18n="section.devices">Devices</span>
+          <span class="meta-text" id="dev-count">0 online</span>
+        </div>
+        <div class="device-list" id="devices-list">
+          <div class="no-devices" data-i18n="msg.nodevices">No devices found</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><span class="card-title" data-i18n="section.detload">Detection Load</span></div>
+        <div class="gauge-wrap">
+          <svg width="70" height="70" viewBox="0 0 70 70">
+            <circle cx="35" cy="35" r="28" fill="none" stroke-width="5" class="gauge-bg"/>
+            <circle cx="35" cy="35" r="28" fill="none" stroke="var(--accent)" stroke-width="5"
+              stroke-dasharray="175.93" stroke-dashoffset="175.93" stroke-linecap="round"
+              transform="rotate(-90 35 35)" id="gauge-ring"
+              style="transition:stroke-dashoffset .5s cubic-bezier(.4,0,.2,1),stroke .4s"/>
+            <text x="35" y="40" text-anchor="middle" font-family="'DM Sans','Noto Sans KR',sans-serif"
+              font-size="14" font-weight="600" fill="var(--text-primary)" id="gauge-pct">0%</text>
+          </svg>
+          <div class="gauge-info">
+            <div class="gauge-label" data-i18n="gauge.label">Current frame</div>
+            <div class="gauge-big" id="gauge-num">0</div>
+            <div class="gauge-sub" data-i18n="gauge.sub">objects detected</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><span class="card-title" data-i18n="section.latency">Latency Breakdown</span></div>
+        <div class="lat-section">
+          <div>
+            <div class="lat-top"><span class="lat-name" data-i18n="lat.inference">Inference</span><span class="lat-ms" id="lat-inference">— ms</span></div>
+            <div class="lat-track"><div class="lat-fill" id="lb-inf" style="width:0%"></div></div>
+          </div>
+          <div>
+            <div class="lat-top"><span class="lat-name" data-i18n="lat.encode">Encode</span><span class="lat-ms" id="lat-encode">— ms</span></div>
+            <div class="lat-track"><div class="lat-fill" id="lb-enc" style="width:0%"></div></div>
+          </div>
+          <div>
+            <div class="lat-top"><span class="lat-name" data-i18n="lat.network">Network Send</span><span class="lat-ms" id="lat-send">— ms</span></div>
+            <div class="lat-track"><div class="lat-fill" id="lb-send" style="width:0%"></div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><span class="card-title" data-i18n="section.controls">Controls</span></div>
+        <div class="ctrl-grid">
+          <button class="btn primary" onclick="reconnectStream()" data-i18n="btn.reconnect">↺ Reconnect Stream</button>
+          <button class="btn" onclick="refreshDevices()" data-i18n="btn.refresh">⟳ Refresh</button>
+          <button class="btn" onclick="clearLog()"      data-i18n="btn.clearlog">✕ Clear Log</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title" data-i18n="section.log">System Log</span>
+          <span class="meta-text" id="log-count">0 entries</span>
+        </div>
+        <div class="log-scroll">
+          <div class="warn-panel" id="log-panel">
+            <div class="no-warn" data-i18n="msg.nolog">No entries yet</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ── CONFIG (injected by server) ── */
+/* CONFIG_INJECT */
+
+/* ── Pull values from CONFIG if available, else fall back to sensible defaults ── */
+const _cfg     = (typeof CONFIG !== 'undefined') ? CONFIG : {};
+const _ui      = _cfg.ui      || {};
+const _app     = _cfg.app     || {};
+const _ticker  = _cfg.ticker  || {};
+
+const GAUGE_MAX      = _ui.gauge_max_objects   || 15;
+const LAT_MAX_MS     = _ui.latency_bar_max_ms  || 150;
+const LOG_MAX        = _ui.log_max_entries      || 45;
+const FPS_INTERVAL   = _ui.fps_tick_interval_ms || 500;
+const WS_RETRY_MS    = _ui.ws_reconnect_delay_ms    || 3000;
+const STREAM_RETRY_MS= _ui.stream_reconnect_delay_ms || 2000;
+
+/* ── i18n ── */
+const STRINGS = {
+  en: {
+    'stat.devices':'Devices','stat.cameras':'Cameras online','stat.edgefps':'Edge FPS',
+    'stat.fps':'Frames / sec','stat.renderfps':'Render FPS','stat.display':'Display rate',
+    'stat.inference':'Inference','stat.ms':'Milliseconds','stat.sendms':'Send ms',
+    'stat.network':'Network','stat.detections':'Detections','stat.frame':'Current frame',
+    'section.livefeed':'Live Feed','section.devices':'Devices','section.detload':'Detection Load',
+    'section.latency':'Latency Breakdown','section.controls':'Controls','section.log':'System Log',
+    'label.unit':'Unit','overlay.awaiting':'Awaiting Signal',
+    'meta.frame':'Frame','meta.resolution':'Resolution','meta.quality':'Quality','meta.model':'Model',
+    'chart.inference':'Inference Time','chart.fps':'Render FPS',
+    'gauge.label':'Current frame','gauge.sub':'objects detected',
+    'lat.inference':'Inference','lat.encode':'Encode','lat.network':'Network Send',
+    'btn.reconnect':'↺ Reconnect Stream','btn.refresh':'⟳ Refresh','btn.clearlog':'✕ Clear Log',
+    'msg.nodevices':'No devices found','msg.nolog':'No entries yet',
+    'status.online':'Online','status.offline':'Offline',
+    'dev.online':'online','log.entries':'entries',
+    'log.connecting':'Connecting to server…','log.connected':'Connection established — system nominal',
+    'log.lost':'Connection lost — retrying…','log.wserror':'WebSocket error',
+    'log.init':'System initialized — standing by',
+    'log.selected':'Selected device:','log.reconnect':'Reconnecting stream…','log.refresh':'Refreshing device list…',
+    'hud.frame':'Frame','nodev':'— None —'
+  },
+  ko: {
+    'stat.devices':'장치','stat.cameras':'온라인 카메라','stat.edgefps':'엣지 FPS',
+    'stat.fps':'프레임 / 초','stat.renderfps':'렌더 FPS','stat.display':'화면 출력률',
+    'stat.inference':'추론','stat.ms':'밀리초','stat.sendms':'전송 지연',
+    'stat.network':'네트워크','stat.detections':'탐지','stat.frame':'현재 프레임',
+    'section.livefeed':'실시간 화면','section.devices':'장치 목록','section.detload':'탐지 부하',
+    'section.latency':'지연 시간 분석','section.controls':'제어판','section.log':'시스템 로그',
+    'label.unit':'장치','overlay.awaiting':'신호 대기 중',
+    'meta.frame':'프레임','meta.resolution':'해상도','meta.quality':'품질','meta.model':'모델',
+    'chart.inference':'추론 시간','chart.fps':'렌더 FPS',
+    'gauge.label':'현재 프레임','gauge.sub':'객체 탐지됨',
+    'lat.inference':'추론','lat.encode':'인코딩','lat.network':'네트워크 전송',
+    'btn.reconnect':'↺ 스트림 재연결','btn.refresh':'⟳ 새로고침','btn.clearlog':'✕ 로그 지우기',
+    'msg.nodevices':'장치를 찾을 수 없음','msg.nolog':'항목 없음',
+    'status.online':'온라인','status.offline':'오프라인',
+    'dev.online':'온라인','log.entries':'개 항목',
+    'log.connecting':'서버에 연결 중…','log.connected':'연결 완료 — 시스템 정상',
+    'log.lost':'연결 끊김 — 재시도 중…','log.wserror':'WebSocket 오류',
+    'log.init':'시스템 초기화 완료 — 대기 중',
+    'log.selected':'장치 선택됨:','log.reconnect':'스트림 재연결 중…','log.refresh':'장치 목록 새로고침 중…',
+    'hud.frame':'프레임','nodev':'— 없음 —'
+  }
+};
+
+/* ── STATE — defaults come from config, then localStorage overrides ── */
+let lang  = localStorage.getItem('contil-lang')  || _ui.default_lang  || 'en';
+let theme = localStorage.getItem('contil-theme') || _ui.default_theme || 'light';
+let wsConnected = false;
+let logN = 0;
+
+function tr(k){ return STRINGS[lang][k] || STRINGS.en[k] || k; }
+
+/* ── THEME ── */
+function applyTheme() {
+  document.documentElement.setAttribute('data-theme', theme);
+  document.getElementById('theme-btn').textContent = theme === 'dark' ? '☀️' : '🌙';
+}
+function toggleTheme() {
+  theme = theme === 'light' ? 'dark' : 'light';
+  localStorage.setItem('contil-theme', theme);
+  applyTheme();
+}
+
+/* ── LANG ── */
+function applyLang() {
+  document.documentElement.setAttribute('data-lang', lang);
+  document.querySelectorAll('[data-i18n]').forEach(el => {
+    const v = tr(el.getAttribute('data-i18n'));
+    if (v) el.textContent = v;
+  });
+  // Brand name & version from config
+  document.getElementById('brand-name').textContent = _app.name    || 'CONTIL';
+  document.getElementById('brand-ver').textContent  = (lang === 'ko' ? _app.brand_ko : _app.brand_en) || 'Edge AI Safety Monitor';
+  // Ticker from config
+  document.getElementById('ticker-text').textContent = (_ticker[lang] || _ticker.en || '') + '    ';
+  // Connection badge
+  document.getElementById('ws-label').textContent = wsConnected ? tr('status.online') : tr('status.offline');
+  // Lang toggle button label
+  document.getElementById('lang-btn').textContent = lang === 'en' ? '한국어' : 'English';
+  // Refresh counters
+  const dc  = document.getElementById('dev-count');
+  const cur = dc.textContent.match(/\d+/);
+  if (cur) dc.textContent = `${cur[0]} ${tr('dev.online')}`;
+  document.getElementById('log-count').textContent = `${logN} ${tr('log.entries')}`;
+}
+function toggleLang() {
+  lang = lang === 'en' ? 'ko' : 'en';
+  localStorage.setItem('contil-lang', lang);
+  applyLang();
+}
+
+/* ── SPARKLINE ── */
+class Spark {
+  constructor(id, color, pts=40, cap=100) {
+    this.el    = document.getElementById(id);
+    this.ctx   = this.el?.getContext('2d');
+    this.color = color || '#2563EB';
+    this.data  = []; this.pts = pts; this.cap = cap;
+  }
+  push(v) {
+    if (!this.ctx) return;
+    this.data.push(v);
+    if (this.data.length > this.pts) this.data.shift();
+    this.draw();
+  }
+  draw() {
+    const el=this.el, ctx=this.ctx;
+    const W=el.offsetWidth||el.width, H=el.height;
+    el.width=W; ctx.clearRect(0,0,W,H);
+    if (this.data.length < 2) return;
+    const max=Math.max(...this.data, this.cap*0.05)*1.15;
+    const step=W/(this.pts-1);
+    const pts=this.data.map((v,i)=>[i*step, H-(v/max)*(H-2)-1]);
+    const grad=ctx.createLinearGradient(0,0,0,H);
+    grad.addColorStop(0,this.color+'28'); grad.addColorStop(1,this.color+'00');
+    ctx.beginPath(); ctx.moveTo(pts[0][0],H);
+    pts.forEach(([x,y])=>ctx.lineTo(x,y));
+    ctx.lineTo(pts[pts.length-1][0],H); ctx.closePath();
+    ctx.fillStyle=grad; ctx.fill();
+    ctx.beginPath(); ctx.moveTo(pts[0][0],pts[0][1]);
+    pts.forEach(([x,y])=>ctx.lineTo(x,y));
+    ctx.strokeStyle=this.color; ctx.lineWidth=1.5; ctx.stroke();
+    const [lx,ly]=pts[pts.length-1];
+    ctx.beginPath(); ctx.arc(lx,ly,2.5,0,Math.PI*2);
+    ctx.fillStyle=this.color; ctx.fill();
+  }
+}
+
+const sDevs=new Spark('spark-dev', '#2563EB',20,8);
+const sEFps=new Spark('spark-efps','#2563EB',20,30);
+const sRFps=new Spark('spark-rfps','#2563EB',20,30);
+const sInf =new Spark('spark-inf', '#2563EB',20,150);
+const sLat =new Spark('spark-lat', '#2563EB',20,150);
+const sDet =new Spark('spark-det', '#2563EB',20,20);
+const cInf =new Spark('chart-inf', '#2563EB',60,150);
+const cFps =new Spark('chart-fps', '#16A34A',60,30);
+
+/* ── GAUGE ── */
+const CIRC = 175.93;
+function setGauge(v) {
+  const p    = Math.min(1, v / GAUGE_MAX);
+  const ring = document.getElementById('gauge-ring');
+  ring.style.strokeDashoffset = CIRC * (1 - p);
+  ring.style.stroke = p > .8 ? 'var(--danger)' : p > .5 ? 'var(--warn)' : 'var(--accent)';
+  document.getElementById('gauge-pct').textContent = Math.round(p * 100) + '%';
+  document.getElementById('gauge-num').textContent = v;
+}
+
+/* ── WEBSOCKET & STREAM ── */
+const WS_URL = `ws://${location.host}/ws/dashboard`;
+const STREAM  = `http://${location.host}/stream/`;
+let ws=null, selDev='', edgeFps=0, rTs=[];
+
+const wsChip  = document.getElementById('ws-chip');
+const wsLbl   = document.getElementById('ws-label');
+const fpsChip = document.getElementById('fps-chip');
+const vid     = document.getElementById('live-video');
+const overlay = document.getElementById('video-overlay');
+const recBadge= document.getElementById('rec-badge');
+const hudFrame= document.getElementById('hud-frame');
+const devSel  = document.getElementById('device-select');
+const devList = document.getElementById('devices-list');
+const logPanel= document.getElementById('log-panel');
+
+function addLog(msg, type='info') {
+  const noWarn = logPanel.querySelector('.no-warn');
+  if (noWarn) noWarn.remove();
+  const d = document.createElement('div');
+  d.className = `warn-item ${type}`;
+  d.innerHTML = `<span class="wi-time">${new Date().toLocaleTimeString('en-GB',{hour12:false})}</span><span class="wi-msg">${msg}</span>`;
+  logPanel.insertBefore(d, logPanel.firstChild);
+  logN++;
+  document.getElementById('log-count').textContent = `${logN} ${tr('log.entries')}`;
+  while (logPanel.children.length > LOG_MAX) logPanel.removeChild(logPanel.lastChild);
+}
+function clearLog() {
+  logPanel.innerHTML = `<div class="no-warn">${tr('msg.nolog')}</div>`;
+  logN = 0;
+  document.getElementById('log-count').textContent = `0 ${tr('log.entries')}`;
+}
+
+function getRFps() { const n=Date.now(); rTs=rTs.filter(t=>n-t<1000); return rTs.length; }
+function tickFps() {
+  const r = getRFps();
+  document.getElementById('stat-render-fps').textContent = r;
+  document.getElementById('stat-edge-fps').textContent   = edgeFps;
+  fpsChip.querySelector('span:last-child').textContent   = `${r} FPS`;
+  document.getElementById('cv-fps').textContent          = r;
+  cFps.push(r); sEFps.push(edgeFps); sRFps.push(r);
+  document.getElementById('stat-render-fps').className = 'stat-num' + (r>=10?'':r>=5?' warn':' danger');
+  document.getElementById('stat-edge-fps').className   = 'stat-num' + (edgeFps>=10?'':edgeFps>=5?' warn':' danger');
+}
+
+function setLatBar(barId, valId, ms, med, hi) {
+  document.getElementById(valId).textContent = `${ms} ms`;
+  const b = document.getElementById(barId);
+  b.style.width   = `${Math.min(100, ms / LAT_MAX_MS * 100)}%`;
+  b.className     = 'lat-fill' + (ms > hi ? ' hi' : ms > med ? ' med' : '');
+}
+
+function connect() {
+  addLog(tr('log.connecting'), 'info');
+  try {
+    ws = new WebSocket(WS_URL);
+    ws.onopen = () => {
+      wsConnected = true;
+      addLog(tr('log.connected'), 'ok');
+      wsChip.className = 'badge online'; wsLbl.textContent = tr('status.online');
+    };
+    ws.onclose = () => {
+      wsConnected = false;
+      addLog(tr('log.lost'), 'warning');
+      wsChip.className = 'badge offline'; wsLbl.textContent = tr('status.offline');
+      setTimeout(connect, WS_RETRY_MS);
+    };
+    ws.onerror  = () => addLog(tr('log.wserror'), 'error');
+    ws.onmessage = e => { try { handle(JSON.parse(e.data)); } catch {} };
+  } catch(e) {
+    addLog(`Error: ${e}`, 'error');
+    setTimeout(connect, WS_RETRY_MS);
+  }
+}
+
+function handle(data) {
+  switch (data.type) {
+    case 'device_list':
+      updateDevs(data.devices);
+      break;
+    case 'detection':
+      rTs.push(Date.now());
+      const fid = data.frame_id || '—';
+      document.getElementById('info-frame').textContent = fid;
+      hudFrame.textContent = `${tr('hud.frame')} ${fid}`;
+      if (data.detections) {
+        const n = data.detections.length;
+        document.getElementById('stat-detections').textContent = n;
+        sDet.push(n); setGauge(n);
+      }
+      if (!selDev && data.device_id) { selDev = data.device_id; selectDev(data.device_id); }
+      break;
+    case 'metrics':
+      if (data.metrics && data.device_id === selDev) {
+        const m = data.metrics;
+        if (m.fps !== undefined) edgeFps = m.fps;
+        if (m.avg_inference_ms !== undefined) {
+          document.getElementById('stat-inference').textContent = m.avg_inference_ms;
+          document.getElementById('cv-inf').textContent = m.avg_inference_ms + ' ms';
+          cInf.push(m.avg_inference_ms); sInf.push(m.avg_inference_ms);
+          setLatBar('lb-inf','lat-inference', m.avg_inference_ms, 50, 100);
+        }
+        if (m.avg_send_ms !== undefined) {
+          document.getElementById('stat-latency').textContent = m.avg_send_ms;
+          sLat.push(m.avg_send_ms);
+          setLatBar('lb-send','lat-send', m.avg_send_ms, 50, 100);
+        }
+        if (m.avg_encode_ms !== undefined) setLatBar('lb-enc','lat-encode', m.avg_encode_ms, 20, 50);
+        if (m.resolution)        document.getElementById('info-resolution').textContent = m.resolution;
+        if (m.quality !== undefined) document.getElementById('info-quality').textContent = m.quality + '%';
+        if (m.model)             document.getElementById('info-model').textContent = m.model;
+      }
+      break;
+  }
+}
+
+function updateDevs(devs) {
+  document.getElementById('stat-devices').textContent = devs.length;
+  sDevs.push(devs.length);
+  document.getElementById('dev-count').textContent = `${devs.length} ${tr('dev.online')}`;
+  if (!devs.length) {
+    devList.innerHTML = `<div class="no-devices">${tr('msg.nodevices')}</div>`;
+    devSel.innerHTML  = `<option value="">${tr('nodev')}</option>`;
+    return;
+  }
+  devList.innerHTML = devs.map(d => `
+    <div class="device-row${d===selDev?' active':''}" onclick="selectDev('${d}')">
+      <span class="d-led"></span><span class="d-name">${d}</span><span class="d-arr">›</span>
+    </div>`).join('');
+  devSel.innerHTML = devs.map(d =>
+    `<option value="${d}"${d===selDev?' selected':''}>${d}</option>`).join('');
+}
+
+function selectDev(id) {
+  addLog(`${tr('log.selected')} ${id}`, 'info');
+  selDev = id; devSel.value = id; startStream(id);
+  document.querySelectorAll('.device-row').forEach(el => {
+    el.classList.toggle('active', el.querySelector('.d-name')?.textContent === id);
+  });
+}
+function startStream(id) {
+  vid.src = `${STREAM}${id}?t=${Date.now()}`;
+  overlay.classList.add('hidden'); recBadge.classList.remove('hidden');
+}
+function reconnectStream() {
+  if (!selDev) return;
+  addLog(tr('log.reconnect'), 'info');
+  vid.src = ''; recBadge.classList.add('hidden');
+  setTimeout(() => startStream(selDev), 120);
+}
+function refreshDevices() {
+  if (ws?.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'get_devices' }));
+    addLog(tr('log.refresh'), 'info');
+  }
+}
+
+vid.onload  = () => { overlay.classList.add('hidden'); recBadge.classList.remove('hidden'); };
+vid.onerror = () => { if (selDev) { recBadge.classList.add('hidden'); setTimeout(() => startStream(selDev), STREAM_RETRY_MS); }};
+devSel.addEventListener('change', e => { if (e.target.value) selectDev(e.target.value); });
+window.addEventListener('resize', () => { cInf.draw(); cFps.draw(); });
+
+/* ── BOOT ── */
+applyTheme();
+applyLang();
+setInterval(tickFps, FPS_INTERVAL);
+addLog(tr('log.init'), 'ok');
+connect();
+</script>
+</body>
+</html>
